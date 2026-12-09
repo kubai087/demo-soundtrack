@@ -1,0 +1,429 @@
+// A task app that a scripted cursor works through, one interaction per UI
+// sound. Everything on screen is a pure function of time: render(t) draws the
+// frame at t seconds, so a recorder can step it frame by frame, and CUES lists
+// every sound at the moment its click lands, for score.py.
+(() => {
+  'use strict';
+
+  const BPM = 72;
+  const BEAT = 60 / BPM;
+  const BAR = BEAT * 4;
+  const DURATION = BAR * 8;                 // 26.67 s: the chord loop plays twice
+  const CHORDS = ['Am7', 'Fmaj7', 'Cadd9', 'G6'];
+  const MOOD = 'Soft · A minor · 72 BPM';
+
+  const SOUND = {
+    click: '1.9 kHz tick · 50 ms',
+    pop: '900 → 350 Hz · 90 ms',
+    toggle: '880 → 1320 Hz',
+    error: 'two low taps',
+    tick: '3.2 kHz · 20 ms',
+    tap: '1.2 kHz · 60 ms',
+    thud: '150 → 70 Hz',
+    'swoosh-up': 'rising noise · 400 ms',
+    chime: 'two plucks a fifth apart',
+    whoosh: 'band noise · 350 ms',
+  };
+
+  // ------------------------------------------------------------ timeline (s)
+  const T = {
+    newTask: 1.2, pop: 1.45,
+    remind: 2.9,
+    saveEmpty: 4.4,
+    slideFrom: 6.0, slideTo: 7.3,
+    save: 8.6,
+    checkWrite: 10.4,
+    dragFrom: 12.0, dragTo: 12.85, drop: 12.95,
+    share: 14.6,
+    copy: 16.3,
+    done: 18.0,
+    checkRecord: 19.6,
+    rest: 22.2,
+    fadeOut: 23.4, reset: 24.0, fadeIn: 24.6,
+  };
+
+  // ------------------------------------------------------------ helpers
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+  const lerp = (a, b, p) => a + (b - a) * p;
+  const prog = (t, a, b) => clamp((t - a) / (b - a));
+  const easeInOut = (p) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
+  const easeOut = (p) => 1 - (1 - p) ** 3;
+  const easeIn = (p) => p * p * p;
+  const back = (p, s = 1.7) => 1 + (s + 1) * (p - 1) ** 3 + s * (p - 1) ** 2;
+  const sine = (p) => -(Math.cos(Math.PI * p) - 1) / 2;
+  const press = (t, at, len = 0.16) => (t >= at && t < at + len ? Math.sin(Math.PI * (t - at) / len) : 0);
+  const $ = (id) => document.getElementById(id);
+
+  // ------------------------------------------------------------ DOM
+  const stage = $('stage');
+  const exporting = new URLSearchParams(location.search).has('export');
+  if (exporting) document.body.dataset.export = '';
+
+  const ROWS = [
+    { id: 'new', name: 'Add click sounds', when: 'Now' },
+    { id: 'write', name: 'Write the post', when: '9:30' },
+    { id: 'record', name: 'Record the demo', when: '11:00' },
+    { id: 'mix', name: 'Mix the score', when: '14:00' },
+  ];
+  const CHECK = '<svg viewBox="0 0 17 17"><path d="M3.5 8.8 7 12.2 13.6 5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  for (const row of ROWS) {
+    const el = document.createElement('div');
+    el.className = 'row';
+    el.innerHTML = `<span class="check"><b></b>${CHECK}</span><span class="name">${row.name}<s></s></span><span class="when">${row.when}</span><span class="grip">⋮⋮</span>`;
+    $('list').append(el);
+    row.el = el;
+    row.fill = el.querySelector('.check b');
+    row.tick = el.querySelector('.check svg');
+    row.text = el.querySelector('.name');
+    row.strike = el.querySelector('s');
+  }
+  const PRIORITIES = ['None', 'Low', 'Medium', 'High', 'Urgent'];
+  for (let k = 0; k < PRIORITIES.length; k++) {
+    const dot = document.createElement('i');
+    dot.style.left = `${(k / 4) * 100}%`;
+    document.querySelector('.slider .steps').append(dot);
+  }
+  for (const name of CHORDS) {
+    const el = document.createElement('div');
+    el.className = 'chord';
+    el.innerHTML = `${name}<u></u>`;
+    $('chords').append(el);
+  }
+  $('mood').textContent = MOOD;
+
+  // ------------------------------------------------------------ geometry (stage px)
+  const WIN = { x: 120, y: 92 };
+  const ROW_TOP = WIN.y + 84;
+  const ROW_STEP = 76;
+  const rowY = (i) => ROW_TOP + i * ROW_STEP;          // top of row i, stage px
+  let P = {};                                          // measured target points
+
+  function measure() {
+    const s = stage.getBoundingClientRect();
+    const k = s.width / stage.offsetWidth;
+    const at = (el, fx = 0.55, fy = 0.6) => {
+      const r = el.getBoundingClientRect();
+      return { x: (r.left - s.left + r.width * fx) / k, y: (r.top - s.top + r.height * fy) / k };
+    };
+    const sheet = $('sheet');
+    sheet.style.transform = 'none';
+    const slider = $('slider').getBoundingClientRect();
+    P = {
+      rest: { x: 850, y: 862 },
+      newTask: at($('btn-new')),
+      toggle: at($('toggle'), 0.3, 0.55),
+      save: at($('btn-save')),
+      share: at($('btn-share')),
+      copy: at($('btn-copy')),
+      done: at($('btn-done'), 0.5, 0.55),
+      sliderX: (slider.left - s.left) / k,
+      sliderW: slider.width / k,
+      sliderY: (slider.top - s.top + slider.height / 2) / k,
+      checkX: WIN.x + 16 + 18 + 17,
+      rowX: WIN.x + 520,
+    };
+    sheet.style.transform = '';
+  }
+
+  // ------------------------------------------------------------ the slider drag
+  const knobAt = (t) => 3 * sine(prog(t, T.slideFrom + 0.12, T.slideTo));
+  function tickTimes() {
+    const out = [];
+    let last = 0;
+    for (let t = T.slideFrom; t <= T.slideTo + 0.05; t += 0.001) {
+      const step = Math.round(knobAt(t));
+      if (step !== last) { out.push(+t.toFixed(3)); last = step; }
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------ the row order
+  // Before the pop: write, record, mix. After it the new row sits on top.
+  // The drag moves mix from the bottom to the top.
+  function dragY(t) {
+    return lerp(rowY(3), rowY(0), easeInOut(prog(t, T.dragFrom + 0.15, T.dragTo)));
+  }
+  function rowTop(id, t) {
+    if (t >= T.reset) t = 0;
+    const base = { new: 0, write: 1, record: 2, mix: 3 }[id];
+    if (t < T.pop) {
+      if (id === 'new') return rowY(0);
+      return rowY(base - 1);
+    }
+    if (t < T.dragFrom) {
+      if (id === 'new') return rowY(0);
+      return lerp(rowY(base - 1), rowY(base), easeOut(prog(t, T.newTask + 0.1, T.pop + 0.15)));
+    }
+    if (id === 'mix') return dragY(t);
+    // The others slide down as the dragged row passes their middle.
+    const c = dragY(t) + 36;
+    const mid = rowY(base) + 36;
+    const s = sine(prog(c, mid + 40, mid - 30) );
+    return lerp(rowY(base), rowY(base + 1), t >= T.dragTo ? 1 : s);
+  }
+
+  // ------------------------------------------------------------ events and cursor path
+  const EVENTS = [];
+  const MOVES = [];
+  const PRESSES = [];
+  let cursor = null;
+
+  function build() {
+    EVENTS.length = MOVES.length = PRESSES.length = 0;
+    cursor = { ...P.rest };
+    const event = (t, type, at) => EVENTS.push({ t, type, x: at.x, y: at.y });
+    const goTo = (t, to, lead = 0.62) => {
+      MOVES.push({ t0: t - lead, t1: t - 0.06, from: { ...cursor }, to: { ...to } });
+      cursor = { ...to };
+    };
+    const click = (t, to, type, len) => {
+      goTo(t, to);
+      PRESSES.push([t, t + (len || 0.16)]);
+      event(t, type, to);
+    };
+
+    click(T.newTask, P.newTask, 'click');
+    event(T.pop, 'pop', { x: WIN.x + 290, y: rowY(0) + 100 });
+    click(T.remind, P.toggle, 'toggle');
+    click(T.saveEmpty, P.save, 'error');
+
+    const knob = (t) => ({ x: P.sliderX + (knobAt(t) / 4) * P.sliderW + 4, y: P.sliderY + 6 });
+    goTo(T.slideFrom, knob(T.slideFrom));
+    PRESSES.push([T.slideFrom, T.slideTo + 0.08]);
+    MOVES.push({ t0: T.slideFrom, t1: T.slideTo, path: knob });
+    for (const t of tickTimes()) event(t, 'tick', knob(t));
+    cursor = knob(T.slideTo);
+
+    click(T.save, P.save, 'click');
+    click(T.checkWrite, { x: P.checkX, y: rowY(1) + 38 }, 'tap');
+
+    const grab = (t) => ({ x: P.rowX, y: dragY(t) + 40 });
+    goTo(T.dragFrom, grab(T.dragFrom));
+    PRESSES.push([T.dragFrom, T.drop]);
+    MOVES.push({ t0: T.dragFrom, t1: T.dragTo, path: grab });
+    event(T.drop, 'thud', grab(T.dragTo));
+    cursor = grab(T.dragTo);
+
+    click(T.share, P.share, 'swoosh-up');
+    click(T.copy, P.copy, 'chime');
+    click(T.done, P.done, 'whoosh');
+    click(T.checkRecord, { x: P.checkX, y: rowY(3) + 38 }, 'tap');
+    goTo(T.rest + 0.8, P.rest, 0.8);
+    EVENTS.sort((a, b) => a.t - b.t);
+  }
+
+  function pointerAt(t) {
+    let at = { ...P.rest };
+    for (const m of MOVES) {
+      if (t < m.t0) break;
+      if (m.path) at = m.path(clamp(t, m.t0, m.t1));
+      else at = { x: lerp(m.from.x, m.to.x, easeInOut(prog(t, m.t0, m.t1))), y: lerp(m.from.y, m.to.y, easeInOut(prog(t, m.t0, m.t1))) };
+    }
+    const down = PRESSES.some(([a, b]) => t >= a && t < b);
+    return { ...at, down };
+  }
+
+  // ------------------------------------------------------------ chips and log
+  const SPEAKER = '<svg viewBox="0 0 20 20"><path d="M3 7.5h3l4-3.5v12l-4-3.5H3z" fill="#fff"/><path d="M13 7a4 4 0 0 1 0 6M15.2 4.8a7 7 0 0 1 0 10.4" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  const chipEls = [];
+  const logEls = [];
+  function chip(i) {
+    if (!chipEls[i]) {
+      const el = document.createElement('div');
+      el.className = 'chip';
+      $('chips').append(el);
+      chipEls[i] = el;
+    }
+    return chipEls[i];
+  }
+  function logEntry(i) {
+    if (!logEls[i]) {
+      const el = document.createElement('div');
+      el.className = 'entry';
+      el.innerHTML = '<time></time><span></span><em></em>';
+      $('log').append(el);
+      logEls[i] = el;
+    }
+    return logEls[i];
+  }
+  const stamp = (t) => `0:${t.toFixed(2).padStart(5, '0')}`;
+
+  // ------------------------------------------------------------ render
+  function render(t) {
+    t = ((t % DURATION) + DURATION) % DURATION;
+    const live = t < T.reset ? t : -1;               // after the reset the app is back to its first state
+
+    // Content fades out and back in around the reset.
+    $('content').style.opacity = t < T.fadeOut ? 1 : t < T.reset ? 1 - easeIn(prog(t, T.fadeOut, T.reset)) : easeOut(prog(t, T.reset, T.fadeIn));
+
+    // Rows
+    for (const row of ROWS) {
+      const el = row.el;
+      let y = rowTop(row.id, t);
+      let scale = 1;
+      let opacity = 1;
+      let shadow = 0;
+      if (row.id === 'new') {
+        if (live < T.pop) opacity = 0;
+        else {
+          const p = prog(live, T.pop, T.pop + 0.45);
+          scale = lerp(0.6, 1, back(p, 2.2));
+          opacity = easeOut(prog(live, T.pop, T.pop + 0.12));
+        }
+      }
+      if (row.id === 'mix' && live >= T.dragFrom) {
+        const lift = live < T.drop ? easeOut(prog(live, T.dragFrom, T.dragFrom + 0.15)) : 1 - easeOut(prog(live, T.drop, T.drop + 0.22));
+        scale = 1 + 0.03 * lift;
+        shadow = lift;
+        el.style.zIndex = 2;
+      } else el.style.zIndex = 1;
+      el.style.top = `${y - ROW_TOP}px`;
+      el.style.transform = `scale(${scale})`;
+      el.style.opacity = opacity;
+      el.style.boxShadow = shadow ? `0 ${14 * shadow}px ${34 * shadow}px rgba(20,22,27,${0.18 * shadow}), 0 0 0 1px rgba(20,22,27,${0.06 * shadow})` : 'none';
+
+      const doneAt = row.id === 'write' ? T.checkWrite : row.id === 'record' ? T.checkRecord : Infinity;
+      const d = live >= doneAt ? prog(live, doneAt, doneAt + 0.28) : 0;
+      row.fill.style.transform = `scale(${d ? back(clamp(d * 1.4), 2) : 0})`;
+      row.tick.style.opacity = clamp(d * 2 - 0.4);
+      row.strike.style.width = `${easeOut(prog(d, 0.2, 1)) * 100}%`;
+      row.text.style.color = d ? `rgba(20,22,27,${lerp(1, 0.4, d)})` : '';
+    }
+
+    // Toggle
+    const on = live >= T.remind ? easeOut(prog(live, T.remind, T.remind + 0.24)) : 0;
+    $('toggle').firstElementChild.style.transform = `translateX(${28 * on}px)`;
+    $('toggle').style.background = on ? `rgb(${lerp(217, 48, on)},${lerp(219, 164, on)},${lerp(224, 108, on)})` : '';
+
+    // Slider
+    const k = live >= T.slideFrom ? knobAt(live) : 0;
+    $('knob').style.left = `${(k / 4) * 100}%`;
+    $('knob').style.transform = `scale(${live >= T.slideFrom && live < T.slideTo + 0.08 ? 1.12 : 1})`;
+    $('slider-fill').style.width = `${(k / 4) * 100}%`;
+    document.querySelectorAll('.slider .steps i').forEach((dot, i) => { dot.style.background = i <= k + 0.02 ? '#fff' : ''; });
+    $('prio-label').textContent = PRIORITIES[Math.round(k)];
+    const warn = live >= T.saveEmpty ? 1 - prog(live, T.saveEmpty + 0.6, T.saveEmpty + 1.4) : 0;
+    $('slider').querySelector('.track').style.boxShadow = warn > 0 ? `0 0 0 ${3 * warn}px rgba(229,72,77,${warn})` : 'none';
+
+    // Buttons
+    const squash = (el, ats) => {
+      const p = Math.max(0, ...ats.map((a) => press(live, a)));
+      return `scale(${1 - 0.05 * p})`;
+    };
+    $('btn-new').style.transform = squash($('btn-new'), [T.newTask]);
+    $('btn-share').style.transform = squash($('btn-share'), [T.share]);
+    const se = live - T.saveEmpty;
+    const shake = se >= 0 && se < 0.6 ? 9 * Math.sin(se * Math.PI * 2 * 9) * Math.exp(-se * 6) : 0;
+    $('btn-save').style.transform = `translateX(${shake}px) ${squash($('btn-save'), [T.save])}`;
+
+    // Footer hint
+    const hint = $('hint');
+    if (live >= T.saveEmpty && live < T.slideFrom + 0.4) {
+      hint.className = 'hint err';
+      hint.textContent = 'Choose a priority first';
+      hint.style.opacity = prog(live, T.saveEmpty + 0.04, T.saveEmpty + 0.18) * (1 - prog(live, T.slideFrom + 0.1, T.slideFrom + 0.4));
+    } else if (live >= T.save && live < T.save + 1.8) {
+      hint.className = 'hint ok';
+      hint.textContent = '✓ Saved';
+      hint.style.opacity = prog(live, T.save + 0.04, T.save + 0.18) * (1 - prog(live, T.save + 1.5, T.save + 1.8));
+    } else hint.style.opacity = 0;
+
+    // Share sheet
+    let o = 0;
+    if (live >= T.share && live < T.done) o = back(prog(live, T.share + 0.04, T.share + 0.5), 0.9);
+    else if (live >= T.done) o = 1 - easeIn(prog(live, T.done + 0.03, T.done + 0.36));
+    $('sheet').style.transform = `translateY(${(1 - o) * 110}%)`;
+    $('dim').style.opacity = clamp(o);
+    const copied = live >= T.copy + 0.03;
+    const copy = $('btn-copy');
+    copy.textContent = copied ? 'Copied ✓' : 'Copy link';
+    copy.style.background = copied ? 'var(--green)' : '';
+    copy.style.transform = `scale(${1 - 0.05 * press(live, T.copy)})`;
+    $('btn-done').style.transform = `scale(${1 - 0.04 * press(live, T.done)})`;
+
+    // Pointer
+    const ptr = pointerAt(t);
+    $('pointer').style.transform = `translate(${ptr.x}px, ${ptr.y}px)`;
+    $('pointer').firstElementChild.style.transform = `scale(${ptr.down ? 0.88 : 1})`;
+
+    // Sound chips, rising from each event
+    let c = 0;
+    for (const e of EVENTS) {
+      const a = t - e.t;
+      if (a < 0 || a > 0.95) continue;
+      const el = chip(c++);
+      el.innerHTML = `${SPEAKER}${e.type}`;
+      el.style.display = '';
+      el.style.left = `${e.x + 26}px`;
+      el.style.top = `${e.y - 74 - 30 * easeOut(clamp(a / 0.95))}px`;
+      el.style.opacity = prog(a, 0, 0.08) * (1 - prog(a, 0.6, 0.95));
+      el.style.transform = `scale(${lerp(0.85, 1, back(prog(a, 0, 0.25)))})`;
+    }
+    for (; c < chipEls.length; c++) chipEls[c].style.display = 'none';
+
+    // Panel: chords and beats
+    const bar = Math.floor(t / BAR);
+    const inBar = (t % BAR) / BAR;
+    [...$('chords').children].forEach((el, i) => {
+      const active = bar % 4 === i;
+      el.style.background = active ? '#2e3035' : '';
+      el.style.color = active ? '#fff' : '';
+      el.lastElementChild.style.width = active ? `${inBar * 100}%` : '0';
+    });
+    const beat = Math.floor(t / BEAT);
+    const glow = Math.exp(-(t - beat * BEAT) * 4.5);
+    [...$('beats').children].forEach((el, i) => {
+      const g = beat % 4 === i ? glow : 0;
+      el.style.background = `rgb(${lerp(58, 13, g)},${lerp(60, 153, g)},${lerp(65, 255, g)})`;
+      el.style.transform = `scale(${1 + 0.25 * g})`;
+    });
+
+    // Panel: the last three sounds, newest on top
+    const past = t >= T.reset ? [] : EVENTS.filter((e) => e.t <= t);
+    const logFade = 1 - easeIn(prog(t, T.fadeOut, T.reset));
+    const newest = past.length ? past[past.length - 1] : null;
+    const slide = newest ? easeOut(clamp((t - newest.t) / 0.25)) : 1;
+    for (let j = 0; j < 4; j++) {
+      const el = logEntry(j);
+      const e = past[past.length - 1 - j];
+      if (!e) { el.style.display = 'none'; continue; }
+      el.style.display = '';
+      el.children[0].textContent = stamp(e.t);
+      el.children[1].textContent = SOUND[e.type];
+      el.children[2].textContent = e.type;
+      const y = j * 64 - (1 - slide) * 64;
+      el.style.top = `${j === 0 ? -16 * (1 - slide) : y}px`;
+      el.style.opacity = (j === 0 ? slide : j === 3 ? 1 - slide : 1) * logFade;
+      const flash = j === 0 ? Math.exp(-(t - e.t) * 2.5) : 0;
+      el.style.background = `rgb(${lerp(34, 32, flash)},${lerp(35, 62, flash)},${lerp(38, 96, flash)})`;
+    }
+  }
+
+  // ------------------------------------------------------------ start
+  function cues() {
+    return EVENTS.map((e) => ({ t: +e.t.toFixed(3), type: e.type, pan: +clamp((e.x - 540) / 540 * 0.6, -0.6, 0.6).toFixed(2) }));
+  }
+
+  function fit() {
+    if (exporting) return;
+    const k = Math.min(innerWidth / 1080, innerHeight / 1440);
+    stage.style.transform = `translate(-50%, -50%) scale(${k})`;
+  }
+
+  window.demoReady = document.fonts.ready.then(() => {
+    fit();
+    measure();
+    build();
+    window.DURATION = DURATION;
+    window.BPM = BPM;
+    window.CUES = cues();
+    window.render = render;
+    const fixed = new URLSearchParams(location.search).get('t');
+    if (fixed !== null) return render(Number(fixed));
+    if (exporting) return render(0);
+    const start = performance.now();
+    const frame = (now) => { render((now - start) / 1000); requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
+  });
+  addEventListener('resize', fit);
+})();
