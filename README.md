@@ -10,7 +10,7 @@
 
 [![The demo: a task app, one sound per interaction](media/poster.jpg)](media/demo.mp4)
 
-▶ **[Watch the demo with sound](media/demo.mp4)**: a task app where every interaction has its own sound, and the panel below shows the chords, the beat and each sound as it plays.
+▶ **[Watch the demo with sound](media/demo.mp4)**: a task app where every interaction has its own sound. Behind it, a dithered visualiser moves with the score's real spectrum and sends a ripple out from every click; the panel below shows the chords, the beat and each sound as it plays.
 
 ## Contents
 
@@ -42,6 +42,8 @@ ffmpeg -i demo.mp4 -i music.wav -map 0:v -map 1:a -c:v copy \
 | `--cues` | JSON file with the click sounds, see below |
 | `--loop` | Make the end flow into the start, for demos that loop. Without it the end fades out. |
 | `--out` | Output WAV, default `music.wav` |
+| `--spectrum` | Also write per-frame band levels (24 bands, 0–100) and loudness as JSON, to drive a visualiser in sync |
+| `--fps` | Frame rate for `--spectrum`, default 60 |
 
 Rendering takes well under a second.
 
@@ -102,10 +104,10 @@ Then change `type` to whichever sound fits each moment.
 
 ## Rebuild the demo video
 
-The demo page draws every frame as a function of time, so it can be recorded frame by frame, and it lists its own cues, so the sounds and the picture come from one timeline.
+The demo page draws every frame as a function of time, so it can be recorded frame by frame, and it lists its own cues, so the sounds and the picture come from one timeline. The script renders the score first, then feeds its spectrum to the page: the background columns (lows at the outer edges, highs toward the middle), the two glows and the click ripples are drawn as a brightness field and ordered-dithered with an 8 × 8 Bayer matrix into square dots.
 
 ```bash
-node tools/make-video.mjs                    # 2160 × 2880, 60 fps → media/demo.mp4 and media/cues.json
+node tools/make-video.mjs                    # 2160 × 2880, 60 fps → media/demo.mp4, cues.json, spectrum.json
 node tools/make-video.mjs --scale 1 --fps 30 # faster, 1080 × 1440
 ```
 
@@ -131,7 +133,7 @@ To have an AI agent build the same thing for your own video:
 | `examples/cues.example.json` | One of each sound, for a quick listen |
 | `demo/` | The demo page: a task app driven by a scripted cursor |
 | `tools/make-video.mjs` | Records the demo, renders the score and muxes the video |
-| `media/` | The demo video, its poster and its cues |
+| `media/` | The demo video, its poster, its cues and the score's spectrum |
 
 ## License
 

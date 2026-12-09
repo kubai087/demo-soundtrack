@@ -10,7 +10,7 @@
 
 [![演示：一个任务 App，每个操作对应一种音效](media/poster.jpg)](media/demo.mp4)
 
-▶ **[观看带声音的演示](media/demo.mp4)**：一个任务 App，每种操作都有自己的音效；下方面板显示和弦、节拍和正在播放的音效。
+▶ **[观看带声音的演示](media/demo.mp4)**：一个任务 App，每种操作都有自己的音效。背景是 dither 风格的音频可视化，跟着配乐的真实频谱变化，每次点击都会扩散出一圈波纹；下方面板显示和弦、节拍和正在播放的音效。
 
 ## 目录
 
@@ -42,6 +42,8 @@ ffmpeg -i demo.mp4 -i music.wav -map 0:v -map 1:a -c:v copy \
 | `--cues` | 点击音效的时间点，见下文 |
 | `--loop` | 首尾相接，适合循环播放的演示；不加则结尾淡出 |
 | `--out` | 输出的 WAV 文件，默认 `music.wav` |
+| `--spectrum` | 同时输出逐帧的频段数据（24 个频段，0–100）和响度，JSON 格式，用来驱动同步的可视化 |
+| `--fps` | `--spectrum` 的帧率，默认 60 |
 
 生成一段配乐不到一秒。
 
@@ -102,10 +104,10 @@ addEventListener('pointerdown', () => {
 
 ## 重新生成演示视频
 
-演示页的每一帧都由时间算出来，所以可以逐帧录制；页面也会列出自己的点击时间，画面和声音来自同一份时间线。
+演示页的每一帧都由时间算出来，所以可以逐帧录制；页面也会列出自己的点击时间，画面和声音来自同一份时间线。脚本先生成配乐，再把频谱数据交给页面：背景的频谱柱（低频在两侧，高频靠中间）、两团柔光和点击波纹先算成一张亮度图，再用 Bayer 8×8 有序抖动转成方点阵。
 
 ```bash
-node tools/make-video.mjs                    # 2160 × 2880，60fps → media/demo.mp4 和 media/cues.json
+node tools/make-video.mjs                    # 2160 × 2880，60fps → media/demo.mp4、cues.json、spectrum.json
 node tools/make-video.mjs --scale 1 --fps 30 # 更快，1080 × 1440
 ```
 
@@ -131,7 +133,7 @@ node tools/make-video.mjs --scale 1 --fps 30 # 更快，1080 × 1440
 | `examples/cues.example.json` | 每种音效各一次，方便试听 |
 | `demo/` | 演示页：脚本控制光标操作的任务 App |
 | `tools/make-video.mjs` | 录制演示、生成配乐并合成视频 |
-| `media/` | 演示视频、封面和点击时间 |
+| `media/` | 演示视频、封面、点击时间和配乐的频谱数据 |
 
 ## License
 

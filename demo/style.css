@@ -28,7 +28,7 @@ body[data-export] { overflow: visible; }
   height: 1440px;
   flex: none;
   overflow: hidden;
-  background: #151515;
+  background: #0d0e13;
 }
 body:not([data-export]) .stage {
   position: absolute;
@@ -46,11 +46,11 @@ button { font: inherit; border: 0; padding: 0; color: inherit; background: none;
   inset: 0 0 auto 0;
   height: 940px;
   overflow: hidden;
-  background:
-    radial-gradient(60% 50% at 18% 12%, rgba(255, 214, 170, 0.55), transparent 70%),
-    radial-gradient(55% 55% at 90% 85%, rgba(170, 200, 255, 0.5), transparent 70%),
-    linear-gradient(180deg, #efe9dc 0%, #f5f2e9 100%);
+  background: #0a0c17;
 }
+
+/* The dithered visualiser behind the window, drawn by demo.js. */
+.viz { position: absolute; left: 0; top: 0; width: 1080px; height: 940px; }
 
 .window {
   position: absolute;
@@ -62,7 +62,7 @@ button { font: inherit; border: 0; padding: 0; color: inherit; background: none;
   border-radius: 22px;
   background: #fff;
   isolation: isolate;
-  box-shadow: 0 0 0 1px rgba(20, 22, 27, 0.06), 0 30px 80px -20px rgba(40, 32, 20, 0.28), 0 8px 24px -8px rgba(40, 32, 20, 0.14);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 40px 90px -24px rgba(0, 0, 0, 0.75), 0 10px 30px -10px rgba(0, 0, 0, 0.5);
 }
 .content { position: absolute; inset: 0; }
 
@@ -225,7 +225,7 @@ button { font: inherit; border: 0; padding: 0; color: inherit; background: none;
 .footer .btn { height: 52px; padding: 0 28px; }
 .hint { flex: 1; font-size: 18px; font-weight: 550; }
 .hint.err { color: var(--red); }
-.hint.ok { color: var(--green); }
+.hint.ok { color: #0a84d6; }
 
 /* ---------- Share sheet ---------- */
 
@@ -269,12 +269,12 @@ button { font: inherit; border: 0; padding: 0; color: inherit; background: none;
   gap: 8px;
   padding: 8px 14px 8px 10px;
   border-radius: 999px;
-  background: rgba(20, 22, 27, 0.88);
+  background: rgba(16, 18, 26, 0.92);
   color: #fff;
   font-family: var(--mono);
   font-size: 18px;
   white-space: nowrap;
-  box-shadow: 0 6px 16px rgba(20, 22, 27, 0.2);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 6px 16px rgba(0, 0, 0, 0.3);
 }
 .chip svg { width: 20px; height: 20px; }
 
@@ -315,6 +315,7 @@ button { font: inherit; border: 0; padding: 0; color: inherit; background: none;
   top: 940px;
   bottom: 0;
   padding: 40px 60px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
   color: #fff;
 }
 .meta { display: flex; align-items: flex-end; justify-content: space-between; }
@@ -329,7 +330,7 @@ button { font: inherit; border: 0; padding: 0; color: inherit; background: none;
 }
 .meta b { font-size: 28px; font-weight: 600; letter-spacing: -0.01em; }
 .beats { display: flex; gap: 14px; padding-bottom: 8px; }
-.beats i { width: 16px; height: 16px; border-radius: 50%; background: #3a3c41; }
+.beats i { width: 16px; height: 16px; border-radius: 50%; background: #2a2c33; }
 
 .chords {
   display: grid;
@@ -345,10 +346,10 @@ button { font: inherit; border: 0; padding: 0; color: inherit; background: none;
   padding: 0 22px;
   overflow: hidden;
   border-radius: 14px;
-  background: #222326;
+  background: #18191f;
   font-size: 26px;
   font-weight: 600;
-  color: #7d828c;
+  color: #6b707b;
 }
 .chord u { position: absolute; left: 0; bottom: 0; height: 4px; background: #0d99ff; }
 
@@ -363,7 +364,7 @@ button { font: inherit; border: 0; padding: 0; color: inherit; background: none;
   gap: 22px;
   padding: 0 14px 0 22px;
   border-radius: 12px;
-  background: #222326;
+  background: #17181d;
   font-size: 20px;
 }
 .entry time { font-family: var(--mono); font-size: 17px; color: #7d828c; width: 74px; }
@@ -374,8 +375,8 @@ button { font: inherit; border: 0; padding: 0; color: inherit; background: none;
   font-size: 17px;
   padding: 6px 12px;
   border-radius: 8px;
-  background: #5b5bd6;
-  color: #fff;
+  background: rgba(13, 153, 255, 0.16);
+  color: #7cc7ff;
 }
 
 .credit {

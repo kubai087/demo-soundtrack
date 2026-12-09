@@ -254,6 +254,42 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
     return np.stack([L, R], 1) * g
 
 
+def analyze(audio, fps, bands=24):
+    """Per-frame band levels (0–100) and loudness, for driving a visualiser in sync with the video."""
+    mono = audio.mean(1)
+    n = 4096
+    frames = int(round(len(mono) / SR * fps))
+    edges = np.geomspace(60, 9000, bands + 1)
+    f = np.fft.rfftfreq(n, 1 / SR)
+    # Every band gets at least the bin nearest its centre.
+    masks = [((f >= edges[i]) & (f < edges[i + 1])) | (np.arange(len(f)) == np.argmin(abs(f - np.sqrt(edges[i] * edges[i + 1])))) for i in range(bands)]
+    win = np.hanning(n)
+    pad = np.concatenate([np.zeros(n // 2), mono, np.zeros(n)])
+    E, L = np.zeros((frames, bands)), np.zeros(frames)
+    for k in range(frames):
+        i = int(k * SR / fps)
+        seg = pad[i:i + n]
+        sp = np.abs(np.fft.rfft(seg * win)) ** 2
+        E[k] = [sp[m].mean() for m in masks]
+        L[k] = np.sqrt(np.mean(seg[n // 4:3 * n // 4] ** 2))
+    # Each band against its own range, so quiet highs move as much as loud lows.
+    db = 10 * np.log10(E + 1e-12)
+    lo, hi = np.percentile(db, 8, axis=0), np.percentile(db, 99, axis=0)
+    v = np.clip((db - lo) / (hi - lo + 1e-9), 0, 1)
+    ldb = 20 * np.log10(L + 1e-9)
+    lv = np.clip((ldb - np.percentile(ldb, 5)) / (np.percentile(ldb, 99.5) - np.percentile(ldb, 5) + 1e-9), 0, 1)
+    # Fast attack, slow release, like a meter.
+    out, cur = np.zeros_like(v), np.zeros(bands)
+    lout, lcur = np.zeros(frames), 0.0
+    for k in range(frames):
+        cur = np.where(v[k] > cur, cur + (v[k] - cur) * 0.7, cur + (v[k] - cur) * 0.16)
+        lcur = lcur + (lv[k] - lcur) * (0.6 if lv[k] > lcur else 0.12)
+        out[k], lout[k] = cur, lcur
+    return {'fps': fps, 'bands': bands,
+            'frames': (out * 100).round().astype(int).tolist(),
+            'level': (lout * 100).round().astype(int).tolist()}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--seconds', type=float, required=True, help='length of the video')
@@ -264,6 +300,8 @@ def main():
     ap.add_argument('--cues', help='JSON list of {t, type, pan, gain}')
     ap.add_argument('--loop', action='store_true', help='make the end flow into the start, for looping demos')
     ap.add_argument('--out', default='music.wav')
+    ap.add_argument('--spectrum', help='also write per-frame band levels as JSON, for a visualiser')
+    ap.add_argument('--fps', type=float, default=60, help='frame rate for --spectrum')
     a = ap.parse_args()
     cues = json.load(open(a.cues)) if a.cues else []
     audio = render(a.seconds, a.mood, a.bpm or MOODS[a.mood]['bpm'], a.key, a.drums, cues, a.loop)
@@ -271,6 +309,10 @@ def main():
     with wave.open(a.out, 'wb') as w:
         w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR); w.writeframes(pcm.tobytes())
     print(f'wrote {a.out}: {a.seconds}s, {a.mood}, {a.bpm or MOODS[a.mood]["bpm"]} BPM, {len(cues)} cues')
+    if a.spectrum:
+        with open(a.spectrum, 'w') as fh:
+            json.dump(analyze(audio, a.fps), fh, separators=(',', ':'))
+        print(f'wrote {a.spectrum}')
 
 
 if __name__ == '__main__':

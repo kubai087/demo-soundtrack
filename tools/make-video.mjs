@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Records demo/index.html frame by frame, writes its cues, renders the score
-// with score.py and muxes the two into one video.
+// Reads the demo's cues, renders the score and its spectrum with score.py,
+// records demo/index.html frame by frame with the spectrum driving the
+// dithered visualiser, and muxes picture and sound into one video.
 //
 //   node tools/make-video.mjs [--fps 60] [--scale 2] [--out media/demo.mp4] [--mood soft]
 //
@@ -59,8 +60,14 @@ async function launch() {
     });
     chrome.on('exit', () => reject(new Error(`Chrome exited:\n${log}`)));
   });
-  const kill = () => { chrome.kill('SIGKILL'); fs.rmSync(profile, { recursive: true, force: true }); };
-  process.on('exit', kill);
+  // Wait for Chrome to exit before removing its profile: it keeps writing to
+  // it for a moment after the signal, and an early delete fails.
+  const exited = new Promise((resolve) => chrome.once('exit', resolve));
+  const removeProfile = () => {
+    try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* leave it to the OS */ }
+  };
+  process.on('exit', () => { chrome.kill('SIGKILL'); removeProfile(); });
+  const kill = async () => { chrome.kill('SIGKILL'); await exited; removeProfile(); };
   return { url, kill };
 }
 
@@ -109,6 +116,13 @@ const cuesFile = path.join(path.dirname(OUT), 'cues.json');
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
 fs.writeFileSync(cuesFile, `${JSON.stringify(cues, null, 2)}\n`);
 
+// The score first, so its spectrum can drive the visualiser frame by frame.
+const music = path.join(work, 'music.wav');
+const spectrumFile = path.join(path.dirname(OUT), 'spectrum.json');
+run('python3', [path.join(root, 'score.py'), '--seconds', String(duration), '--bpm', String(bpm), '--mood', MOOD,
+  '--cues', cuesFile, '--loop', '--out', music, '--spectrum', spectrumFile, '--fps', String(FPS)]);
+await evaluate(`setSpectrum(${fs.readFileSync(spectrumFile, 'utf8')})`);
+
 const frames = Math.round(duration * FPS);
 console.log(`recording ${frames} frames at ${W * SCALE}×${H * SCALE}, ${FPS} fps`);
 const ffmpeg = spawn('ffmpeg', [
@@ -125,12 +139,10 @@ for (let f = 0; f < frames; f++) {
 ffmpeg.stdin.end();
 await closed;
 cdp.close();
-kill();
+await kill();
 process.stdout.write('\r100%\n');
 
-const music = path.join(work, 'music.wav');
-run('python3', [path.join(root, 'score.py'), '--seconds', String(duration), '--bpm', String(bpm), '--mood', MOOD, '--cues', cuesFile, '--loop', '--out', music]);
 run('ffmpeg', ['-v', 'error', '-y', '-i', silent, '-i', music, '-map', '0:v', '-map', '1:a', '-c:v', 'copy',
   '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ar', '48000', '-c:a', 'aac', '-b:a', '256k', '-shortest', '-movflags', '+faststart', OUT]);
 fs.rmSync(work, { recursive: true, force: true });
-console.log(`wrote ${OUT} and ${cuesFile}`);
+console.log(`wrote ${OUT}, ${cuesFile} and ${spectrumFile}`);

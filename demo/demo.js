@@ -223,6 +223,97 @@
     return { ...at, down };
   }
 
+  // ------------------------------------------------------------ dithered visualiser
+  // A brightness field built from the score's spectrum (lows at the outer
+  // edges, highs toward the middle, rising from the bottom and, shorter, from
+  // the top), two glows that swell with loudness and a ripple from every
+  // click, ordered-dithered with an 8 × 8 Bayer matrix into square dots.
+  const CELL = 6;
+  const VCOLS = 1080 / CELL;
+  const VROWS = Math.ceil(940 / CELL);
+  const BAYER = [
+    [0, 32, 8, 40, 2, 34, 10, 42], [48, 16, 56, 24, 50, 18, 58, 26],
+    [12, 44, 4, 36, 14, 46, 6, 38], [60, 28, 52, 20, 62, 30, 54, 22],
+    [3, 35, 11, 43, 1, 33, 9, 41], [51, 19, 59, 27, 49, 17, 57, 25],
+    [15, 47, 7, 39, 13, 45, 5, 37], [63, 31, 55, 23, 61, 29, 53, 21],
+  ].map((row) => row.map((v) => (v + 0.5) / 64));
+  const RAMP = ['#17204a', '#1f3c94', '#0b72d6', '#2ea6ff', '#a8dcff'];
+  let SPEC = null;
+  window.setSpectrum = (data) => { SPEC = data; };
+
+  function spectrum(t) {
+    if (SPEC) {
+      const k = clamp(Math.round(t * SPEC.fps), 0, SPEC.frames.length - 1);
+      return { bands: SPEC.frames[k].map((v) => v / 100), level: SPEC.level[k] / 100 };
+    }
+    // No spectrum file: a gentle pulse on the beat, so the page still moves.
+    const pulse = Math.exp(-((t % BEAT) / BEAT) * 4);
+    return {
+      bands: Array.from({ length: 24 }, (_, i) => clamp(0.35 + 0.15 * Math.sin(t * 1.3 + i * 0.7) + 0.35 * pulse * (1 - i / 24))),
+      level: 0.35 + 0.4 * pulse,
+    };
+  }
+
+  const viz = $('viz');
+  const vctx = viz.getContext('2d');
+  function drawViz(t) {
+    const dpr = window.devicePixelRatio || 1;
+    if (viz.width !== 1080 * dpr) { viz.width = 1080 * dpr; viz.height = 940 * dpr; }
+    vctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    vctx.clearRect(0, 0, 1080, 940);
+
+    const { bands, level } = spectrum(t);
+    const nb = bands.length;
+    const columns = new Float32Array(VCOLS * 2);
+    for (let c = 0; c < VCOLS; c++) {
+      const x = (c + 0.5) * CELL;
+      const u = (Math.min(x, 1080 - x) / 540) * (nb - 1);
+      const i = Math.floor(u);
+      const v = lerp(bands[i], bands[Math.min(nb - 1, i + 1)], u - i);
+      columns[c * 2] = 30 + 430 * v ** 1.35;          // from the bottom
+      columns[c * 2 + 1] = 14 + 210 * v ** 1.5;       // from the top
+    }
+    const glows = [
+      { x: 150 + 70 * Math.sin(t * 0.31), y: 170 + 50 * Math.cos(t * 0.27), r: 190, a: 0.05 + 0.22 * level },
+      { x: 940 + 60 * Math.cos(t * 0.23), y: 790 + 50 * Math.sin(t * 0.29), r: 210, a: 0.05 + 0.22 * level },
+    ];
+    const ripples = [];
+    for (const e of EVENTS) {
+      const a = t - e.t;
+      if (a >= 0 && a < 1.5) ripples.push({ x: e.x, y: e.y, r: 40 + 720 * easeOut(a / 1.5), k: 0.6 * (1 - a / 1.5) });
+    }
+
+    const paths = RAMP.map(() => new Path2D());
+    const L = RAMP.length;
+    for (let r = 0; r < VROWS; r++) {
+      const y = (r + 0.5) * CELL;
+      const brow = BAYER[r % 8];
+      for (let c = 0; c < VCOLS; c++) {
+        const x = (c + 0.5) * CELL;
+        let I = 0.02;
+        const hb = columns[c * 2];
+        const fromBottom = 940 - y;
+        if (fromBottom < hb) I += 0.08 + 0.5 * (fromBottom / hb) ** 2.6;
+        if (Math.abs(fromBottom - hb) < 5) I += 0.55;   // a bright line along the top of each column
+        const ht = columns[c * 2 + 1];
+        if (y < ht) I += 0.06 + 0.45 * (y / ht) ** 2.6;
+        if (Math.abs(y - ht) < 5) I += 0.45;
+        for (const g of glows) {
+          const dx = x - g.x;
+          const dy = y - g.y;
+          I += g.a * Math.exp(-(dx * dx + dy * dy) / (2 * g.r * g.r));
+        }
+        for (const p of ripples) {
+          const d = Math.hypot(x - p.x, y - p.y) - p.r;
+          if (d > -80 && d < 80) I += p.k * Math.exp(-((d / 16) ** 2));
+        }
+        const q = Math.min(L, Math.floor(clamp(I) * L + brow[c % 8]));
+        if (q > 0) paths[q - 1].rect(c * CELL + 0.75, r * CELL + 0.75, CELL - 1.5, CELL - 1.5);
+      }
+    }
+    paths.forEach((path, i) => { vctx.fillStyle = RAMP[i]; vctx.fill(path); });
+  }
+
   // ------------------------------------------------------------ chips and log
   const SPEAKER = '<svg viewBox="0 0 20 20"><path d="M3 7.5h3l4-3.5v12l-4-3.5H3z" fill="#fff"/><path d="M13 7a4 4 0 0 1 0 6M15.2 4.8a7 7 0 0 1 0 10.4" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>';
   const chipEls = [];
@@ -251,6 +342,7 @@
   // ------------------------------------------------------------ render
   function render(t) {
     t = ((t % DURATION) + DURATION) % DURATION;
+    drawViz(t);
     const live = t < T.reset ? t : -1;               // after the reset the app is back to its first state
 
     // Content fades out and back in around the reset.
@@ -293,7 +385,7 @@
     // Toggle
     const on = live >= T.remind ? easeOut(prog(live, T.remind, T.remind + 0.24)) : 0;
     $('toggle').firstElementChild.style.transform = `translateX(${28 * on}px)`;
-    $('toggle').style.background = on ? `rgb(${lerp(217, 48, on)},${lerp(219, 164, on)},${lerp(224, 108, on)})` : '';
+    $('toggle').style.background = on ? `rgb(${lerp(217, 13, on)},${lerp(219, 153, on)},${lerp(224, 255, on)})` : '';
 
     // Slider
     const k = live >= T.slideFrom ? knobAt(live) : 0;
@@ -337,7 +429,6 @@
     const copied = live >= T.copy + 0.03;
     const copy = $('btn-copy');
     copy.textContent = copied ? 'Copied ✓' : 'Copy link';
-    copy.style.background = copied ? 'var(--green)' : '';
     copy.style.transform = `scale(${1 - 0.05 * press(live, T.copy)})`;
     $('btn-done').style.transform = `scale(${1 - 0.04 * press(live, T.done)})`;
 
@@ -366,7 +457,7 @@
     const inBar = (t % BAR) / BAR;
     [...$('chords').children].forEach((el, i) => {
       const active = bar % 4 === i;
-      el.style.background = active ? '#2e3035' : '';
+      el.style.background = active ? '#1d2638' : '';
       el.style.color = active ? '#fff' : '';
       el.lastElementChild.style.width = active ? `${inBar * 100}%` : '0';
     });
@@ -374,7 +465,7 @@
     const glow = Math.exp(-(t - beat * BEAT) * 4.5);
     [...$('beats').children].forEach((el, i) => {
       const g = beat % 4 === i ? glow : 0;
-      el.style.background = `rgb(${lerp(58, 13, g)},${lerp(60, 153, g)},${lerp(65, 255, g)})`;
+      el.style.background = `rgb(${lerp(42, 13, g)},${lerp(44, 153, g)},${lerp(51, 255, g)})`;
       el.style.transform = `scale(${1 + 0.25 * g})`;
     });
 
@@ -395,7 +486,7 @@
       el.style.top = `${j === 0 ? -16 * (1 - slide) : y}px`;
       el.style.opacity = (j === 0 ? slide : j === 3 ? 1 - slide : 1) * logFade;
       const flash = j === 0 ? Math.exp(-(t - e.t) * 2.5) : 0;
-      el.style.background = `rgb(${lerp(34, 32, flash)},${lerp(35, 62, flash)},${lerp(38, 96, flash)})`;
+      el.style.background = `rgb(${lerp(23, 16, flash)},${lerp(24, 50, flash)},${lerp(29, 90, flash)})`;
     }
   }
 
@@ -418,12 +509,17 @@
     window.BPM = BPM;
     window.CUES = cues();
     window.render = render;
+    if (exporting) return render(0);
+    // The score's spectrum, if it has been rendered (tools/make-video.mjs writes it).
+    return fetch('../media/spectrum.json').then((r) => r.json()).then(window.setSpectrum).catch(() => {}).then(play);
+  });
+
+  function play() {
     const fixed = new URLSearchParams(location.search).get('t');
     if (fixed !== null) return render(Number(fixed));
-    if (exporting) return render(0);
     const start = performance.now();
     const frame = (now) => { render((now - start) / 1000); requestAnimationFrame(frame); };
     requestAnimationFrame(frame);
-  });
+  }
   addEventListener('resize', fit);
 })();
