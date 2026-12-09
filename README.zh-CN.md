@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-**给 UI 演示视频配乐，并加上点击音效，全部用代码合成。** 输入视频时长和光标点击的时间点，输出一段暖、柔和的 lo-fi 循环配乐，每次点击都有对应的音效，时间精确到帧。不用任何音乐素材，只依赖 numpy。
+**给 UI 演示视频配乐，并加上点击音效，全部用代码合成。** 把视频交给 AI，它找出每次点击和界面变化的时间点、选好音效，再用这里的脚本生成一段暖、柔和的 lo-fi 循环配乐，音效精确到帧。不用任何音乐素材，只依赖 numpy。
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3](https://img.shields.io/badge/python-3-3776ab.svg)](#快速开始)
@@ -15,9 +15,10 @@
 ## 目录
 
 - [快速开始](#快速开始)
+- [参数](#参数)
 - [曲风](#曲风)
 - [点击音效](#点击音效)
-- [记录点击时间](#记录点击时间)
+- [点击时间怎么来](#点击时间怎么来)
 - [重新生成演示视频](#重新生成演示视频)
 - [Prompt](#prompt)
 - [项目结构](#项目结构)
@@ -25,12 +26,22 @@
 
 ## 快速开始
 
+**交给 AI（推荐）。** 在 Claude Code、Cursor 这类能运行命令的 AI 工具里发这段话，把路径换成你的视频：
+
+> 用 https://github.com/kubai087/demo-soundtrack 给 ./demo.mp4 配乐和点击音效。先找出视频里每次点击和界面变化的时间点，精确到帧：有演示的源码就从代码的时间线读出来，只有录屏就用 ffmpeg 抽帧查看。按 README 的音效表给每个时间点选音效，写成 cues.json，运行 score.py 生成配乐，最后用 ffmpeg 合进视频，响度统一到 -16 LUFS。
+
+打点和选音效是最费时间的部分，AI 能看懂每一刻发生了什么：打开面板用 `swoosh-up`，复制成功用 `chime`，拖拽落下用 `thud`。具体做法见[点击时间怎么来](#点击时间怎么来)。
+
+**自己运行。** 已经有点击时间的话：
+
 ```bash
 pip install numpy
 python3 score.py --seconds 12.8 --cues examples/cues.example.json --loop --out music.wav
 ffmpeg -i demo.mp4 -i music.wav -map 0:v -map 1:a -c:v copy \
   -af loudnorm=I=-16:TP=-1.5:LRA=11 -c:a aac -b:a 256k -shortest demo-sound.mp4
 ```
+
+## 参数
 
 | 参数 | 说明 |
 | --- | --- |
@@ -84,7 +95,21 @@ ffmpeg -i demo.mp4 -i music.wav -map 0:v -map 1:a -c:v copy \
 
 音效放在准确的时间点上，不对齐节拍，跟着光标走。每个音效出现时，音乐压低 2dB，点击声更清楚。
 
-## 记录点击时间
+## 点击时间怎么来
+
+推荐交给 AI，它会按视频的来源选择做法：
+
+- **有演示的源码**（网页、Remotion、脚本控制的光标）：直接从代码里读出每次按下、每个动画开始的时间，再根据那一刻发生的事选音效。[demo/demo.js](demo/demo.js) 就是这样，页面自己列出点击时间，画面和声音来自同一份时间线。
+- **只有录屏**：用 ffmpeg 抽帧，并列出画面有变化的时间点作为候选（会多出一些光标移动、背景动画的位置），再查看候选位置附近的帧，确认光标按下和界面变化的那一帧：
+
+  ```bash
+  mkdir -p frames && ffmpeg -i demo.mp4 -vf "fps=10,scale=480:-1" frames/%04d.jpg
+  ffmpeg -i demo.mp4 -vf "select='gt(scene,0.005)',showinfo" -f null - 2>&1 | grep pts_time
+  ```
+
+AI 写出的 `cues.json` 可以直接用，听一遍再让它调整某个音效的类型或音量就行。
+
+### 想手工打点
 
 **自己操作的网页演示**：录制前在控制台运行下面这段，录完后执行 `copy(JSON.stringify(__cues))`。
 
@@ -96,9 +121,7 @@ addEventListener('pointerdown', () => {
 }, true);
 ```
 
-**脚本控制的光标**：在脚本按下的地方把时间写进列表，参考 [demo/demo.js](demo/demo.js)。
-
-**屏幕录制的视频**：逐帧查看，手动写下时间点。
+**屏幕录制的视频**：在播放器里逐帧查看，手动写下时间点。
 
 之后把每条的 `type` 改成合适的音效。
 
@@ -115,13 +138,13 @@ node tools/make-video.mjs --scale 1 --fps 30 # 更快，1080 × 1440
 
 ## Prompt
 
-想让 AI 给你自己的视频做同样的配乐，可以直接发这段：
+不想依赖这个仓库，也可以把完整的做法发给 AI，让它从头写：
 
 > 给这个演示视频做配乐和点击音效，全部用代码合成（Python + numpy），不用采样，输出 WAV 后用 ffmpeg 合进视频。
 >
 > 曲风：暖、柔和的 lo-fi 电子。72 BPM，A 小调，每小节一个和弦，循环 Am7 → Fmaj7 → Cadd9 → G6。Pad 铺底，高八度拨弦琶音，反拍低音，底鼓只在 1、3 拍并带侧链，反拍轻踩镲，1.8 秒混响，10kHz 低通，合进视频时 loudnorm 到 -16 LUFS。
 >
-> 点击音效：记录演示里每次按下的时间，音效放在准确的时间点上，不对齐节拍。click 1.9kHz 50ms、tap 1.2kHz、tick 3.2kHz 20ms、toggle 880→1320Hz、pop 900→350Hz、whoosh 350ms 带通噪声、thud 150→70Hz、chime 相差五度的两个拨弦音、error 两个低音。每个音效出现时音乐压低 2dB。
+> 点击音效：先找出视频里每次点击和界面变化的时间点，精确到帧。有源码就从代码的时间线读出来，只有录屏就用 ffmpeg 抽帧查看。音效放在准确的时间点上，不对齐节拍，按那一刻发生的事选择：按钮用 click（1.9kHz，50ms），卡片和复选框用 tap（1.2kHz），滑块档位用 tick（3.2kHz，20ms），开关用 toggle（880→1320Hz），新内容出现用 pop（900→350Hz），面板打开用 swoosh-up（上行噪声），收起用 whoosh（350ms 带通噪声），拖拽落下用 thud（150→70Hz），完成或复制成功用 chime（相差五度的两个拨弦音），出错用 error（两个低音）。每个音效出现时音乐压低 2dB。
 >
 > 视频是循环播放的：多渲染一小节叠回开头，让结尾能接上开头。
 
