@@ -85,7 +85,7 @@ Rendering usually takes less than a second.
 | `bright` | 96 BPM | D major | Dmaj7 → Bm7 → Gmaj7 → A7 | Sixteenth-note arpeggio, off-beat bass, kick on 1 and 3 |
 | `warm` | 112 BPM | C major | Cmaj7 → Am7 → Fmaj7 → G | Sixteenth-note arpeggio, off-beat bass, kick on 1 and 3 |
 | `night` | 100 BPM | D minor | Dm7 → B♭maj7 → Gm7 → Am7 | Eighth-note arpeggio, off-beat bass, half-time drums (`half`), a low-pass set to 7 kHz for fewer highs |
-| `drive` | 120 BPM | A minor | Am(add9) → Fmaj7 → C → G | Kick on every beat, clap on 2 and 4, open hats on the off-beats with sixteenth-note hats between, sixteenth-note arpeggio, rolling bass, deeper sidechain. In 4-bar phrases: a noise swell over the last bar, no kick for the last two beats, and a crash on the next phrase's first beat |
+| `drive` | 120 BPM | A minor | Am(add9) → Fmaj7 → C → G | Kick on every beat, clap on 2 and 4, open hats on the off-beats with sixteenth-note hats between, sixteenth-note arpeggio, rolling bass, deeper sidechain. In 4-bar phrases: a noise swell over the last bar, no kick for the last two beats, and a crash on the next phrase's first beat. The first phrase is an intro: the music opens up from a low-pass, the hats come in on bar 2, the kick and bass on bar 3, and the claps and open hats on bar 5. In a piece of 8 bars or more, the last two bars wind down: a crash, then no drums or bass while the low-pass closes again |
 | `ambient` | 66 BPM | D minor | Dm9 → B♭maj7 → Fmaj7 → Csus2, two bars each | No drums: a long pad, sparse plucks, one sustained bass note per chord, a 3.5 s reverb |
 
 What all moods share:
@@ -181,7 +181,7 @@ Every frame of the demo page is computed from time alone, so it can be recorded 
 
 The process:
 
-1. `tools/reel.py` plans the music: the seven moods play in turn for 2–4 bars each, with a 0.4-second crossfade between neighbours, about 54 seconds in all. The plan is written to `segments.json`.
+1. `tools/reel.py` plans the music: the seven moods play in turn for 2–3 bars each (7 for `drive`, to include its intro and wind-down), with a 0.4-second crossfade between neighbours, about 55 seconds in all. The plan is written to `segments.json`.
 2. The page reads the plan, repeats one run of the task app's interactions (about 27 seconds) twice to fill it, and exports every click time.
 3. `tools/reel.py` renders each mood's section, adds the click sounds and writes per-frame spectrum data.
 4. The spectrum data is passed to the page, which draws the background: spectrum columns (low frequencies at the outer edges, high frequencies toward the centre), two glows that follow the loudness, and a ripple for every sound. These are combined into a single brightness map and converted into square dots with an 8 × 8 Bayer ordered dither.

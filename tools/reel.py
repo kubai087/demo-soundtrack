@@ -23,16 +23,17 @@ XFADE = 0.4       # seconds of equal-power crossfade between moods
 SFX_LEVEL = 3.0   # brings the UI sounds to the same level against the music as in score.py
 
 # (mood, first bar, bars): which bars of each mood's own render to play, in order.
-# The first bar of most moods is an intro, so they start at bar 1; drive starts
-# on its build at bar 3 so the drop lands on bar 4; ambient starts from silence.
+# The first bar of most moods is an intro, so they start at bar 1. Drive plays
+# bars 1 to 7: the hats of its intro, the kick and bass from bar 2, the build in
+# bar 3, the drop on bar 4 and the two-bar wind-down. Ambient starts from silence.
 # The bars add up to just over two runs of the demo's interactions (2 × 26.67 s).
 PLAN = [
     ('soft', 1, 2),
     ('dream', 1, 3),
     ('bright', 1, 3),
-    ('warm', 1, 4),
-    ('night', 1, 3),
-    ('drive', 3, 4),
+    ('warm', 1, 3),
+    ('night', 1, 2),
+    ('drive', 1, 7),
     ('ambient', 0, 2),
 ]
 
@@ -63,7 +64,11 @@ def build(segments, cues):
     ref = None
     for i, s in enumerate(segments):
         m = score.MOODS[s['mood']]
-        audio = score.render(s['from'] + s['length'] + 3, s['mood'], m['bpm'], 0, m.get('drums', 'soft'), [], False)
+        bar = 4 * 60.0 / m['bpm']
+        # A mood with sections winds down over its last two whole bars, so end its render
+        # just short of the bar after the segment: the wind-down then fills the segment's end.
+        extra = 0.95 * bar if m.get('sections') else 3
+        audio = score.render(s['from'] + s['length'] + extra, s['mood'], m['bpm'], 0, m.get('drums', 'soft'), [], False)
         a0 = int(round(s['from'] * SR)) - xf // 2
         piece = audio[max(a0, 0):a0 + int(round(s['length'] * SR)) + xf]
         if a0 < 0:   # the first bars of a mood: pad the crossfade lead-in with silence

@@ -13,7 +13,7 @@ Types: click, tap, toggle, pop, whoosh, swoosh-up, thud, chime, error, tick.
 
 Needs only numpy.
 """
-import argparse, json, wave
+import argparse, functools, json, wave
 import numpy as np
 
 SR = 44100
@@ -33,6 +33,10 @@ rng = np.random.default_rng(7)
 #   open_hats   open hats on the off-beats plus sixteenth ticks
 #   riser       a noise swell over the last bar of every 4-bar phrase, a crash on the next one's first beat,
 #               and no kick for the two beats before it
+#   sections    an intro over the first 4-bar phrase (the music opens from a low-pass, hats from
+#               bar 2, kick and bass from bar 3, claps and open hats from bar 5) and, when the
+#               piece is 8 bars or longer, a wind-down over the last 2 bars (a crash, then no
+#               drums or bass while the low-pass closes)
 #   pump        how far the kick ducks the music (default 0.5, about 6 dB)
 #   reverb, wet reverb length in seconds (default 1.8) and level (default 0.1)
 #   pad_attack, pad_release, pad_send   the pad's envelope and reverb send
@@ -66,7 +70,7 @@ MOODS = {
         'chords': ['Am(add9)', 'Fmaj7', 'C', 'G'],
         'prog': [[57, 60, 64, 71], [53, 57, 60, 64], [48, 55, 60, 64], [55, 59, 62, 67]],
         'presence': 6,
-        'drums': 'full', 'bass': 'rolling', 'open_hats': True, 'riser': True, 'pump': 0.62, 'lp': 12000,
+        'drums': 'full', 'bass': 'rolling', 'open_hats': True, 'riser': True, 'sections': True, 'pump': 0.62, 'lp': 12000,
     },
     'dream': {
         'name': 'Dream', 'bpm': 84, 'key': 'C major',
@@ -118,12 +122,20 @@ def env_ar(t, attack, release, dur):
 def pad(f, dur, gain, attack=0.35, release=0.8, tone=0.0, detune=1.005, phase=1.3):
     """A soft pad note: a sine, a slightly detuned second sine and an octave.
     tone adds upper harmonics (3rd to 10th, falling off with their number) for a brighter pad."""
+    return _pad(f, dur, attack, release, tone, detune, phase) * gain
+
+
+# Chords repeat, so the same notes come back many times: keep each one once it is made.
+@functools.lru_cache(maxsize=None)
+def _pad(f, dur, attack, release, tone, detune, phase):
     t = tline(dur)
     v = np.sin(2 * np.pi * f * t) + 0.55 * np.sin(2 * np.pi * f * detune * t + phase) + 0.18 * np.sin(4 * np.pi * f * t)
     for k in range(3, 11):
         if tone and k * f < 9000:
             v += tone * np.sin(2 * np.pi * k * f * detune ** (k % 2) * t + k * phase) / k ** 1.25
-    return v * env_ar(t, attack, release, dur) * gain
+    v = v * env_ar(t, attack, release, dur)
+    v.flags.writeable = False
+    return v
 
 
 def sub(f, dur, gain):
@@ -134,6 +146,11 @@ def sub(f, dur, gain):
 
 def pluck(f, gain, dur=0.5, bright=0.3, decay=10.0, tone=0.0):
     """A plucked note. tone adds the 4th to 8th harmonics, each dying away faster than the last."""
+    return _pluck(f, dur, bright, decay, tone) * gain
+
+
+@functools.lru_cache(maxsize=None)
+def _pluck(f, dur, bright, decay, tone):
     t = tline(dur)
     v = (np.sin(2 * np.pi * f * t)
          + bright * np.sin(4 * np.pi * f * t) * np.exp(-t * 14)
@@ -141,7 +158,9 @@ def pluck(f, gain, dur=0.5, bright=0.3, decay=10.0, tone=0.0):
     for k in range(4, 9):
         if tone and k * f < 12000:
             v += tone * np.sin(2 * np.pi * k * f * t) * np.exp(-t * (10 + 6 * k)) / k
-    return v * np.exp(-t * decay) * np.clip(t / 0.003, 0, 1) * gain
+    v = v * np.exp(-t * decay) * np.clip(t / 0.003, 0, 1)
+    v.flags.writeable = False
+    return v
 
 
 def bass(f, dur, gain):
@@ -262,6 +281,14 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
     chord = lambda t: prog[int(t // span) % len(prog)]
     phrase = bar * 4
     riser = M.get('riser', False)
+    # Sections (drive): the first phrase is an intro, and the last two bars wind down.
+    sections = M.get('sections', False)
+    whole_bars = int(seconds / bar + 1e-6)
+    intro_end = phrase if sections else 0.0
+    drums_in = 2 * bar if sections else groove_in     # in the intro, kick and bass come in on bar 3
+    outro = (whole_bars - 2) * bar if sections and whole_bars >= 8 else None
+    before_outro = lambda t: outro is None or t < outro - 1e-6
+    full = lambda t: t >= intro_end - 1e-6 and before_outro(t)
 
     # Pad: one chord per span, slightly quieter for the first chord.
     b = 0
@@ -300,22 +327,22 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
     style = M.get('bass', 'offbeat')
     if style == 'offbeat':
         # Bass: off-beat eighths once the groove is in.
-        t = groove_in
-        while t < end:
+        t = drums_in
+        while t < end and before_outro(t):
             if round((t % beat) / (beat / 2)) == 1:
                 put(t, bass(midi(chord(t)[0] - 12), min(0.3, beat * 0.45), 0.24))
             t += beat / 2
     elif style == 'rolling':
         # Rolling bass: the three sixteenths after each beat, leaving the beat to the kick.
-        t = groove_in
-        while t < end:
+        t = drums_in
+        while t < end and before_outro(t):
             if round((t % beat) / (beat / 4)) % 4 != 0:
                 put(t, bass(midi(chord(t)[0] - 12), beat / 4 * 0.85, 0.2))
             t += beat / 4
     elif style == 'twice':
         # A long bass note on beats 1 and 3, kept at or above A1 so it stays audible.
-        t = groove_in
-        while t < end:
+        t = drums_in
+        while t < end and before_outro(t):
             n = chord(t)[0] - 12
             while n < 33:
                 n += 12
@@ -332,43 +359,46 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
     if drums != 'none':
         K = kick(0.3 if drums == 'soft' else 0.34)
         pat = DRUMS[drums]
-        b = int(round(groove_in / bar))
+        b = int(round(drums_in / bar))
         while b * bar < end:
             for k in pat['kick']:
                 t = b * bar + k * beat
                 # Before each new phrase, a build drops the kick for the last two beats.
-                if t < end and not (riser and t % phrase >= phrase - 2 * beat - 1e-6):
+                if t < end and before_outro(t) and not (riser and t % phrase >= phrase - 2 * beat - 1e-6):
                     put(t, K, bus='d')
                     kicks.append(t)
             b += 1
         ticks = M.get('open_hats') or pat.get('ticks')
         hats = M.get('hats', 1.0)
-        t = 0.0
-        while t < end:                                      # off-beat hats
+        t = bar if sections else 0.0
+        while t < end and before_outro(t):                  # off-beat hats
             if round((t % beat) / (beat / 2)) == 1:
-                if M.get('open_hats'):
+                if M.get('open_hats') and full(t):
                     put(t, noise(0.16, 16, 6500, 12000, 0.05), pan=0.25, gain=hats, bus='d')
                 else:
                     put(t, noise(0.1, 26, 7000, 12000, 0.035), pan=0.25, gain=hats, bus='d')
-            elif ticks and t >= groove_in and round((t % beat) / (beat / 4)) % 2 == 1:
+            elif ticks and t >= groove_in and (full(t) or not sections) and round((t % beat) / (beat / 4)) % 2 == 1:
                 put(t, noise(0.03, 90, 8000, 12000, 0.016), pan=-0.2, gain=hats, bus='d')   # sixteenth ticks
             t += beat / 4 if ticks else beat / 2
         b = int(round(groove_in / bar))
         while b * bar < end:                                # claps
             for k in pat['clap']:
-                if b * bar + k * beat < end:
-                    put(b * bar + k * beat, noise(0.2, 24, 1200, 4500, 0.1), pan=-0.1, send=0.25, bus='d')
+                tc = b * bar + k * beat
+                if tc < end and (full(tc) or not sections):
+                    put(tc, noise(0.2, 24, 1200, 4500, 0.1), pan=-0.1, send=0.25, bus='d')
             b += 1
 
     if riser:
         # A noise that swells over the last bar of each phrase, then a crash on the next downbeat.
         p = phrase
-        while p < end:
+        while p < end and before_outro(p):
             rt = tline(bar)
             r = noise(bar, 0, 900, 9000, 1.0) * (rt / bar) ** 2.2 * 0.07
             put(p - bar, r, send=0.3, bus='d')
             put(p, noise(1.6, 2.6, 2500, 12000, 0.07), pan=0.1, send=0.3, bus='d')
             p += phrase
+        if outro is not None:   # the wind-down starts on a crash
+            put(outro, noise(1.6, 2.6, 2500, 12000, 0.07), pan=0.1, send=0.3, bus='d')
 
     # UI sound effects, exactly on their cues (not quantised: they follow the cursor, not the beat).
     sfx_at = []
@@ -405,6 +435,14 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
 
     wet = M.get('wet', 0.1)
     mL, mR = ML * duck + rev * wet * duck, MR * duck + revR * wet * duck
+    if sections:
+        # The music opens from a 700 Hz low-pass to full over the intro, and closes again
+        # to a quarter open over the wind-down.
+        tt = np.arange(N) / SR
+        r = np.clip(tt / intro_end, 0, 1) ** 1.5
+        if outro is not None:
+            r = np.where(tt >= outro, 1 - 0.75 * np.clip((tt - outro) / (seconds - outro), 0, 1), r)
+        mL, mR = r * mL + (1 - r) * onepole_lp(mL, 700), r * mR + (1 - r) * onepole_lp(mR, 700)
     # Presence: lift everything above about 1.2 kHz in the music by the mood's amount (dB).
     pres = 10 ** (M.get('presence', 0.0) / 20) - 1
     if pres:

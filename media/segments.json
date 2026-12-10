@@ -60,7 +60,7 @@
   ],
   "bars_per_chord": 1,
   "start": 22.7381,
-  "length": 8.5714,
+  "length": 6.4286,
   "from": 2.1429
  },
  {
@@ -75,8 +75,8 @@
    "Am7"
   ],
   "bars_per_chord": 1,
-  "start": 31.3095,
-  "length": 7.2,
+  "start": 29.1667,
+  "length": 4.8,
   "from": 2.4
  },
  {
@@ -91,9 +91,9 @@
    "G"
   ],
   "bars_per_chord": 1,
-  "start": 38.5095,
-  "length": 8.0,
-  "from": 6.0
+  "start": 33.9667,
+  "length": 14.0,
+  "from": 2.0
  },
  {
   "mood": "ambient",
@@ -107,7 +107,7 @@
    "Csus2"
   ],
   "bars_per_chord": 2,
-  "start": 46.5095,
+  "start": 47.9667,
   "length": 7.2727,
   "from": 0.0
  }
