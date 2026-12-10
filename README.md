@@ -92,7 +92,8 @@ What all moods share:
 
 - **Arrangement.** A sustained pad with a plucked arpeggio an octave higher (`ambient` has sparse plucks instead). Every mood with drums has off-beat hi-hats. The first bar has no kick or bass (apart from `ambient`'s sustained bass); they come in from the second bar.
 - **Sidechain.** The music dips briefly on every kick, by up to about 6 dB by default and about 8 dB in `drive`, so the level rises and falls with the beat.
-- **Reverb and filtering.** A 1.8-second reverb by default, and a gentle low-pass on the whole mix that softens the highest frequencies, set to 10 kHz by default (12 kHz in `drive`, 7 kHz in `night`).
+- **Reverb and filtering.** A 1.8-second reverb by default, different on the left and right, and a gentle low-pass on the whole mix that softens the highest frequencies, set to 10 kHz by default (12 kHz in `drive`, 7 kHz in `night`).
+- **Tone and width.** Each mood's harmonics, its lift above about 1.2 kHz, its hi-hat level and its stereo width were tuned against spectrum measurements of the soundtracks from the author's earlier demo videos. The pad's left and right sides are detuned in opposite directions, which widens it.
 - **Loudness.** Normalised towards −16 LUFS when muxed.
 
 Run `python3 score.py --list` to see the notes behind every chord name:
@@ -128,7 +129,7 @@ soft      72 BPM  A minor   Am7 (A C E G)  Fmaj7 (F A C E)  Cadd9 (C G D E)  G6 
 | `chime` | Two plucked notes a perfect fifth apart | Completion, copy, save |
 | `error` | Two low tones (220 Hz, 196 Hz) | Failed actions, validation errors |
 
-Each sound is placed at its exact time rather than quantised to the beat, so it stays in sync with the cursor. While a sound plays, the music is lowered by about 2 dB so the sound remains clear.
+Each sound is placed at its exact time rather than quantised to the beat, so it stays in sync with the cursor. The sounds follow the music's level, so they sit in roughly the same balance in every mood, and while one plays the music is lowered by about 2 dB so it remains clear.
 
 ## Finding click times
 
@@ -168,7 +169,7 @@ To have an AI agent implement the same result from scratch, send it the full spe
 
 > Make a score and click sounds for this demo video, all synthesised in code (Python + numpy), no samples. Write a WAV, then mux it into the video with ffmpeg.
 >
-> Style: soft lo-fi electronic. 72 BPM, A minor, one chord a bar, looping Am7 → Fmaj7 → Cadd9 → G6. A pad underneath, a plucked arpeggio an octave up, bass on the off-beats, a kick on beats 1 and 3 with sidechain, light off-beat hats, a 1.8 s reverb, a 10 kHz low-pass, and loudnorm to −16 LUFS when muxing.
+> Style: soft lo-fi electronic. 72 BPM, A minor, one chord a bar, looping Am7 → Fmaj7 → Cadd9 → G6. A pad underneath, a plucked arpeggio an octave up, bass on the off-beats, a kick on beats 1 and 3 with sidechain, off-beat hats, a 1.8 s reverb, a 10 kHz low-pass, and loudnorm to −16 LUFS when muxing.
 >
 > Click sounds: first find the time of every click and UI change in the video, to the frame. If the source is available, read the times from its timeline; if there is only a recording, pull frames with ffmpeg and look at them. Put each sound at its exact time, not on the beat, and pick it from what happens at that moment: buttons get click (1.9 kHz, 50 ms), cards and checkboxes tap (1.2 kHz), slider steps tick (3.2 kHz, 20 ms), switches toggle (two short tones, 880 Hz then 1320 Hz), new content pop (900 → 350 Hz), a panel opening swoosh-up (swelling noise and a rising sine), closing whoosh (350 ms band-passed noise), a drop thud (150 → 70 Hz), done or copied chime (two plucks a fifth apart), errors error (two low taps). Dip the music 2 dB under each sound.
 >

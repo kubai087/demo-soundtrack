@@ -37,44 +37,56 @@ rng = np.random.default_rng(7)
 #   reverb, wet reverb length in seconds (default 1.8) and level (default 0.1)
 #   pad_attack, pad_release, pad_send   the pad's envelope and reverb send
 #   lp          low-pass on the mix, in Hz (default 10000)
+#   tone        upper harmonics in the pad and plucks (default 0)
+#   presence    lift above about 1.2 kHz on the music, in dB (default 0)
+#   width       stereo width of the music: 1 as rendered, more is wider
+#   spread      how far the plucks pan left and right (default 1)
+#   hats        level of the hi-hats (default 1)
 MOODS = {
     'soft': {
         'name': 'Soft', 'bpm': 72, 'key': 'A minor',
         'chords': ['Am7', 'Fmaj7', 'Cadd9', 'G6'],
         'prog': [[57, 60, 64, 67], [53, 57, 60, 64], [48, 55, 62, 64], [55, 59, 62, 64]],
+        'tone': 0.8, 'hats': 6, 'width': 0.5,
     },
     'bright': {
         'name': 'Bright', 'bpm': 96, 'key': 'D major',
         'chords': ['Dmaj7', 'Bm7', 'Gmaj7', 'A7'],
         'prog': [[50, 54, 57, 61], [47, 50, 54, 57], [43, 50, 54, 59], [45, 52, 55, 61]],
+        'tone': 1.2, 'hats': 10, 'width': 0.5,
     },
     'warm': {
         'name': 'Warm', 'bpm': 112, 'key': 'C major',
         'chords': ['Cmaj7', 'Am7', 'Fmaj7', 'G'],
         'prog': [[48, 55, 59, 64], [57, 60, 64, 67], [53, 57, 60, 64], [55, 59, 62, 67]],
+        'tone': 0.8, 'presence': 15, 'hats': 2,
     },
     'drive': {
         'name': 'Drive', 'bpm': 120, 'key': 'A minor',
         'chords': ['Am(add9)', 'Fmaj7', 'C', 'G'],
         'prog': [[57, 60, 64, 71], [53, 57, 60, 64], [48, 55, 60, 64], [55, 59, 62, 67]],
+        'presence': 6,
         'drums': 'full', 'bass': 'rolling', 'open_hats': True, 'riser': True, 'pump': 0.62, 'lp': 12000,
     },
     'dream': {
         'name': 'Dream', 'bpm': 84, 'key': 'C major',
         'chords': ['Cmaj9', 'Am9', 'Fmaj9', 'G6/9'],
         'prog': [[48, 55, 59, 62, 64], [45, 52, 55, 59, 60], [41, 48, 52, 55, 57], [43, 50, 52, 57, 59]],
+        'tone': 0.8, 'hats': 4, 'width': 2,
         'bars': 2, 'arp_pattern': [0, 2, 4, 1, 3, 2, 4, 3], 'bass': 'twice', 'pad_attack': 0.8, 'pad_release': 1.4,
     },
     'night': {
         'name': 'Night', 'bpm': 100, 'key': 'D minor',
         'chords': ['Dm7', 'Bbmaj7', 'Gm7', 'Am7'],
         'prog': [[50, 53, 57, 60], [46, 50, 53, 57], [43, 50, 53, 58], [45, 52, 55, 60]],
+        'presence': 3, 'hats': 2, 'width': 4,
         'drums': 'half', 'arp_rate': 2, 'lp': 7000,
     },
     'ambient': {
         'name': 'Ambient', 'bpm': 66, 'key': 'D minor',
         'chords': ['Dm9', 'Bbmaj7', 'Fmaj7', 'Csus2'],
         'prog': [[50, 53, 57, 60, 64], [46, 53, 57, 62], [53, 57, 60, 64], [48, 55, 60, 62]],
+        'presence': 12, 'width': 6.5,
         'bars': 2, 'drums': 'none', 'arp': 'sparse', 'bass': 'sustain', 'reverb': 3.5, 'wet': 0.14,
         'pad_attack': 1.4, 'pad_release': 2.0, 'pad_send': 0.6,
     },
@@ -103,9 +115,14 @@ def env_ar(t, attack, release, dur):
 
 
 # ------------------------------------------------------------------ voices
-def pad(f, dur, gain, attack=0.35, release=0.8):
+def pad(f, dur, gain, attack=0.35, release=0.8, tone=0.0, detune=1.005, phase=1.3):
+    """A soft pad note: a sine, a slightly detuned second sine and an octave.
+    tone adds upper harmonics (3rd to 10th, falling off with their number) for a brighter pad."""
     t = tline(dur)
-    v = np.sin(2 * np.pi * f * t) + 0.55 * np.sin(2 * np.pi * f * 1.005 * t + 1.3) + 0.18 * np.sin(4 * np.pi * f * t)
+    v = np.sin(2 * np.pi * f * t) + 0.55 * np.sin(2 * np.pi * f * detune * t + phase) + 0.18 * np.sin(4 * np.pi * f * t)
+    for k in range(3, 11):
+        if tone and k * f < 9000:
+            v += tone * np.sin(2 * np.pi * k * f * detune ** (k % 2) * t + k * phase) / k ** 1.25
     return v * env_ar(t, attack, release, dur) * gain
 
 
@@ -115,11 +132,15 @@ def sub(f, dur, gain):
     return (np.sin(2 * np.pi * f * t) + 0.12 * np.sin(4 * np.pi * f * t)) * env_ar(t, 0.6, 1.2, dur) * gain
 
 
-def pluck(f, gain, dur=0.5, bright=0.3, decay=10.0):
+def pluck(f, gain, dur=0.5, bright=0.3, decay=10.0, tone=0.0):
+    """A plucked note. tone adds the 4th to 8th harmonics, each dying away faster than the last."""
     t = tline(dur)
     v = (np.sin(2 * np.pi * f * t)
          + bright * np.sin(4 * np.pi * f * t) * np.exp(-t * 14)
          + bright * 0.5 * np.sin(6 * np.pi * f * t) * np.exp(-t * 20))
+    for k in range(4, 9):
+        if tone and k * f < 12000:
+            v += tone * np.sin(2 * np.pi * k * f * t) * np.exp(-t * (10 + 6 * k)) / k
     return v * np.exp(-t * decay) * np.clip(t / 0.003, 0, 1) * gain
 
 
@@ -199,6 +220,10 @@ def sfx_tone(f, dur):
     return np.sin(2 * np.pi * f * t) * np.clip(t / 0.002, 0, 1) * np.exp(-t * (6 / dur))
 
 
+# The music level (RMS before mastering) that SFX_GAIN was set against: soft's.
+FX_REF_RMS = 0.071
+LAST_MUSIC_RMS = None
+
 SFX_GAIN = {'click': 0.12, 'tap': 0.1, 'tick': 0.06, 'toggle': 0.08, 'pop': 0.1, 'whoosh': 0.06,
             'swoosh-up': 0.07, 'thud': 0.14, 'chime': 0.08, 'error': 0.09}
 
@@ -223,10 +248,14 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
         s = s[:N - i0] * gain
         gl, gr = np.cos((pan + 1) * np.pi / 4), np.sin((pan + 1) * np.pi / 4)
         L, R = buses[bus]
-        L[i0:i0 + len(s)] += s * gl
-        R[i0:i0 + len(s)] += s * gr
+        if s.ndim == 2:            # already stereo
+            sl, sr = s[:, 0] * gl * np.sqrt(2), s[:, 1] * gr * np.sqrt(2)
+        else:
+            sl, sr = s * gl, s * gr
+        L[i0:i0 + len(sl)] += sl
+        R[i0:i0 + len(sr)] += sr
         if send:
-            SEND[i0:i0 + len(s)] += s * send
+            SEND[i0:i0 + len(sl)] += (sl + sr) * (send / np.sqrt(2))
 
     end = seconds + tail
     groove_in = bar  # no kick, clap, ticks or bass line in the first bar (hats and a sustained bass still play)
@@ -239,8 +268,10 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
     overlap = M.get('pad_release', 0.8) * 0.75
     while b * span < end:
         for n in prog[b % len(prog)]:
-            put(b * span, pad(midi(n), span + overlap, 0.03 if b == 0 else 0.034, M.get('pad_attack', 0.35), M.get('pad_release', 0.8)),
-                pan=rng.uniform(-0.5, 0.5), send=M.get('pad_send', 0.45))
+            args = (midi(n), span + overlap, 0.03 if b == 0 else 0.034, M.get('pad_attack', 0.35), M.get('pad_release', 0.8), M.get('tone', 0.0))
+            # Left and right detune in opposite directions, so the pad is wide rather than one point.
+            note = np.stack([pad(*args, detune=1.005, phase=1.3), pad(*args, detune=0.995, phase=2.4)], 1)
+            put(b * span, note, pan=rng.uniform(-0.5, 0.5) * 0.4, send=M.get('pad_send', 0.45))
         b += 1
 
     if M.get('arp', 'steady') == 'steady':
@@ -252,7 +283,8 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
         while t < end:
             n = chord(t)[pattern[i % len(pattern)]] + 12
             g = t >= groove_in
-            put(t, pluck(midi(n), 0.05 if g else 0.07, 0.4), pan=(-0.3 if i % 2 else 0.3), send=0.3)
+            spread = 0.3 * M.get('spread', 1.0)
+            put(t, pluck(midi(n), 0.05 if g else 0.07, 0.4, tone=M.get('tone', 0.0)), pan=(-spread if i % 2 else spread), send=0.3)
             t += step_fast if g else beat / 2
             i += 1
     else:
@@ -262,7 +294,7 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
             if rng.random() < 0.26:
                 ch = chord(t)
                 n = ch[rng.integers(len(ch))] + (24 if rng.random() < 0.3 else 12)
-                put(t, pluck(midi(n), 0.055, 1.8, bright=0.15, decay=2.4), pan=rng.uniform(-0.5, 0.5), send=0.6)
+                put(t, pluck(midi(n), 0.055, 1.8, bright=0.15, decay=2.4, tone=M.get('tone', 0.0)), pan=rng.uniform(-0.5, 0.5) * M.get('spread', 1.0), send=0.6)
             t += beat / 2
 
     style = M.get('bass', 'offbeat')
@@ -310,15 +342,16 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
                     kicks.append(t)
             b += 1
         ticks = M.get('open_hats') or pat.get('ticks')
+        hats = M.get('hats', 1.0)
         t = 0.0
         while t < end:                                      # off-beat hats
             if round((t % beat) / (beat / 2)) == 1:
                 if M.get('open_hats'):
-                    put(t, noise(0.16, 16, 6500, 12000, 0.05), pan=0.25, bus='d')
+                    put(t, noise(0.16, 16, 6500, 12000, 0.05), pan=0.25, gain=hats, bus='d')
                 else:
-                    put(t, noise(0.1, 26, 7000, 12000, 0.035), pan=0.25, bus='d')
+                    put(t, noise(0.1, 26, 7000, 12000, 0.035), pan=0.25, gain=hats, bus='d')
             elif ticks and t >= groove_in and round((t % beat) / (beat / 4)) % 2 == 1:
-                put(t, noise(0.03, 90, 8000, 12000, 0.016), pan=-0.2, bus='d')   # sixteenth ticks
+                put(t, noise(0.03, 90, 8000, 12000, 0.016), pan=-0.2, gain=hats, bus='d')   # sixteenth ticks
             t += beat / 4 if ticks else beat / 2
         b = int(round(groove_in / bar))
         while b * bar < end:                                # claps
@@ -359,16 +392,32 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
 
     # Reverb: convolve the send with 1.8 s (or the mood's length) of decaying, darkened noise.
     rlen = M.get('reverb', 1.8)
+    # A different noise for each side, so the reverb spreads the sound across the stereo field.
     ir_t = tline(rlen)
-    ir = onepole_lp(rng.uniform(-1, 1, len(ir_t)), 4000) * np.exp(-ir_t * 3.2 * 1.8 / rlen)
-    ir /= np.abs(ir).sum() / 40
-    size = 1 << int(np.ceil(np.log2(N + len(ir))))
-    rev = np.fft.irfft(np.fft.rfft(SEND, size) * np.fft.rfft(ir, size), size)[:N]
-    revR = np.roll(rev, int(0.011 * SR))
+    size = 1 << int(np.ceil(np.log2(N + len(ir_t))))
+    sendf = np.fft.rfft(SEND, size)
+    revs = []
+    for _ in range(2):
+        ir = onepole_lp(rng.uniform(-1, 1, len(ir_t)), 4000) * np.exp(-ir_t * 3.2 * 1.8 / rlen)
+        ir /= np.abs(ir).sum() / 40
+        revs.append(np.fft.irfft(sendf * np.fft.rfft(ir, size), size)[:N])
+    rev, revR = revs
 
     wet = M.get('wet', 0.1)
-    L = ML * duck + DL + FL + rev * wet * duck
-    R = MR * duck + DR + FR + revR * wet * duck
+    mL, mR = ML * duck + rev * wet * duck, MR * duck + revR * wet * duck
+    # Presence: lift everything above about 1.2 kHz in the music by the mood's amount (dB).
+    pres = 10 ** (M.get('presence', 0.0) / 20) - 1
+    if pres:
+        mL, mR = mL + pres * (mL - onepole_lp(mL, 1200)), mR + pres * (mR - onepole_lp(mR, 1200))
+    # Width: scale the difference between the sides (1 leaves it as it is).
+    w = M.get('width', 1.0)
+    mid, side = (mL + mR) / 2, (mL - mR) / 2 * w
+    # The UI sounds follow the music's level, so they read the same in every mood.
+    global LAST_MUSIC_RMS
+    LAST_MUSIC_RMS = np.sqrt(np.mean((mid + (DL + DR) / 2) ** 2))
+    fx = LAST_MUSIC_RMS / FX_REF_RMS if FX_REF_RMS else 1.0
+    L = mid + side + DL + FL * fx
+    R = mid - side + DR + FR * fx
     lp = M.get('lp', 10000)
     L, R = onepole_lp(L, lp), onepole_lp(R, lp)   # keep the top soft
 
