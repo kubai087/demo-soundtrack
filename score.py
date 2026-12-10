@@ -26,7 +26,7 @@ MOODS = {
     # soft minor, slow: most tips (A minor / D minor around 72 BPM)
     'soft':  {'bpm': 72,  'prog': [[57, 60, 64, 67], [53, 57, 60, 64], [48, 55, 60, 64], [55, 59, 62, 69]]},  # Am7 Fmaj7 Cadd9 G6
     # bright major, airy: D major tips
-    'bright': {'bpm': 96, 'prog': [[50, 54, 57, 61], [47, 50, 54, 57], [43, 50, 54, 59], [45, 52, 55, 61]]},  # Dmaj7 Bm7 Gmaj7 A6
+    'bright': {'bpm': 96, 'prog': [[50, 54, 57, 61], [47, 50, 54, 57], [43, 50, 54, 59], [45, 52, 55, 61]]},  # Dmaj7 Bm7 Gmaj7 A7
 }
 
 

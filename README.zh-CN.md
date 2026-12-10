@@ -65,7 +65,7 @@ ffmpeg -i demo.mp4 -i music.wav -map 0:v -map 1:a -c:v copy \
 | 参数 | 说明 |
 | --- | --- |
 | `--seconds` | 视频时长（秒），必填 |
-| `--mood` | 配乐风格：`soft`（默认，A 小调，72 BPM）、`warm`（F 大调，112 BPM，节奏感更强）、`bright`（D 大调，96 BPM） |
+| `--mood` | 配乐风格：`soft`（默认，A 小调，72 BPM）、`warm`（C 大调，112 BPM，节奏感更强）、`bright`（D 大调，96 BPM） |
 | `--bpm` | 覆盖风格的默认速度 |
 | `--key` | 移调，单位为半音。例如 `-7` 将 A 小调移至 D 小调 |
 | `--drums` | 鼓组：`none`、`soft`（默认，仅第 1、3 拍有底鼓）、`full`（每拍底鼓，第 2、4 拍加拍手） |

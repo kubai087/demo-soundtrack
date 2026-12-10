@@ -65,7 +65,7 @@ Rendering usually takes less than a second.
 | Option | Description |
 | --- | --- |
 | `--seconds` | Length of the video in seconds. Required. |
-| `--mood` | Musical style: `soft` (default; A minor, 72 BPM), `warm` (F major, 112 BPM, more rhythmic) or `bright` (D major, 96 BPM) |
+| `--mood` | Musical style: `soft` (default; A minor, 72 BPM), `warm` (C major, 112 BPM, more rhythmic) or `bright` (D major, 96 BPM) |
 | `--bpm` | Overrides the style's default tempo |
 | `--key` | Transposition in semitones; for example, `-7` moves A minor to D minor |
 | `--drums` | Drum pattern: `none`, `soft` (default; kick on beats 1 and 3 only) or `full` (kick on every beat, clap on beats 2 and 4) |
