@@ -328,6 +328,9 @@ button { font: inherit; border: 0; padding: 0; color: inherit; background: none;
   text-transform: uppercase;
   color: #8a8f99;
 }
+.moods { display: flex !important; gap: 18px; }
+.moods span { transition: none; }
+.moods span.on { color: #2ea6ff; }
 .meta b { font-size: 28px; font-weight: 600; letter-spacing: -0.01em; }
 .beats { display: flex; gap: 14px; padding-bottom: 8px; }
 .beats i { width: 16px; height: 16px; border-radius: 50%; background: #2a2c33; }

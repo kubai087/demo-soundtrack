@@ -1,26 +1,27 @@
 // A task app that a scripted cursor works through, one interaction per UI
 // sound. Everything on screen is a pure function of time: render(t) draws the
 // frame at t seconds, so a recorder can step it frame by frame, and CUES lists
-// every sound at the moment its click lands, for score.py.
+// every sound at the moment its click lands, for tools/reel.py.
 (() => {
   'use strict';
 
-  const BPM = 72;
-  const BEAT = 60 / BPM;
-  const BAR = BEAT * 4;
-  const DURATION = BAR * 8;                 // 26.67 s: the chord loop plays twice
-  const CHORDS = ['Am7', 'Fmaj7', 'Cadd9', 'G6'];
-  const MOOD = 'Soft · A minor · 72 BPM';
+  // The soundtrack moves through several moods (tools/reel.py writes the plan
+  // to media/segments.json). The app's own run of interactions lasts PERIOD
+  // seconds and repeats as many whole times as fit in the soundtrack.
+  const RUN = 26.667;                       // one run of the app: 8 bars at 72 BPM
+  let SEGMENTS = [{ mood: 'soft', name: 'Soft', key: 'A minor', bpm: 72, chords: ['Am7', 'Fmaj7', 'Cadd9', 'G6'], bars_per_chord: 1, start: 0, length: RUN, from: 0 }];
+  let DURATION = RUN;
+  let PERIOD = RUN;
 
   const SOUND = {
     click: '1.9 kHz tick · 50 ms',
     pop: '900 → 350 Hz · 90 ms',
-    toggle: '880 → 1320 Hz',
+    toggle: '880 Hz, then 1320 Hz',
     error: 'two low taps',
     tick: '3.2 kHz · 20 ms',
     tap: '1.2 kHz · 60 ms',
     thud: '150 → 70 Hz',
-    'swoosh-up': 'rising noise · 400 ms',
+    'swoosh-up': 'noise + rising sine · 400 ms',
     chime: 'two plucks a fifth apart',
     whoosh: 'band noise · 350 ms',
   };
@@ -39,7 +40,7 @@
     done: 18.0,
     checkRecord: 19.6,
     rest: 22.2,
-    fadeOut: 23.4, reset: 24.0, fadeIn: 24.6,
+    fadeOut: 23.4, reset: 24.0, fadeIn: 24.6,   // moved to the end of each run by setSegments
   };
 
   // ------------------------------------------------------------ helpers
@@ -83,13 +84,25 @@
     dot.style.left = `${(k / 4) * 100}%`;
     document.querySelector('.slider .steps').append(dot);
   }
-  for (const name of CHORDS) {
+  for (let k = 0; k < 4; k++) {
     const el = document.createElement('div');
     el.className = 'chord';
-    el.innerHTML = `${name}<u></u>`;
+    el.innerHTML = '<span></span><u></u>';
     $('chords').append(el);
   }
-  $('mood').textContent = MOOD;
+  function setSegments(list) {
+    SEGMENTS = list;
+    const last = list[list.length - 1];
+    DURATION = last.start + last.length;
+    PERIOD = DURATION / Math.max(1, Math.floor(DURATION / 26.6));   // a run needs at least 26.6 s
+    T.fadeOut = PERIOD - 3.27; T.reset = PERIOD - 2.67; T.fadeIn = PERIOD - 2.07;
+    $('moods').innerHTML = list.map((s) => `<span>${s.name}</span>`).join('');
+    if (P.rest) build();
+    window.DURATION = DURATION;
+    window.CUES = cues();
+  }
+  window.setSegments = setSegments;
+  const segmentAt = (t) => SEGMENTS.find((s) => t < s.start + s.length) || SEGMENTS[SEGMENTS.length - 1];
 
   // ------------------------------------------------------------ geometry (stage px)
   const WIN = { x: 120, y: 92 };
@@ -227,7 +240,7 @@
   // A brightness field built from the score's spectrum (lows at the outer
   // edges, highs toward the middle, rising from the bottom and, shorter, from
   // the top), two glows that swell with loudness and a ripple from every
-  // click, ordered-dithered with an 8 × 8 Bayer matrix into square dots.
+  // sound, ordered-dithered with an 8 × 8 Bayer matrix into square dots.
   const CELL = 6;
   const VCOLS = 1080 / CELL;
   const VROWS = Math.ceil(940 / CELL);
@@ -247,6 +260,7 @@
       return { bands: SPEC.frames[k].map((v) => v / 100), level: SPEC.level[k] / 100 };
     }
     // No spectrum file: a gentle pulse on the beat, so the page still moves.
+    const BEAT = 60 / segmentAt(t).bpm;
     const pulse = Math.exp(-((t % BEAT) / BEAT) * 4);
     return {
       bands: Array.from({ length: 24 }, (_, i) => clamp(0.35 + 0.15 * Math.sin(t * 1.3 + i * 0.7) + 0.35 * pulse * (1 - i / 24))),
@@ -278,8 +292,9 @@
       { x: 940 + 60 * Math.cos(t * 0.23), y: 790 + 50 * Math.sin(t * 0.29), r: 210, a: 0.05 + 0.22 * level },
     ];
     const ripples = [];
+    const tl = t % PERIOD;
     for (const e of EVENTS) {
-      const a = t - e.t;
+      const a = tl - e.t;
       if (a >= 0 && a < 1.5) ripples.push({ x: e.x, y: e.y, r: 40 + 720 * easeOut(a / 1.5), k: 0.6 * (1 - a / 1.5) });
     }
 
@@ -337,12 +352,13 @@
     }
     return logEls[i];
   }
-  const stamp = (t) => `0:${t.toFixed(2).padStart(5, '0')}`;
+  const stamp = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
 
   // ------------------------------------------------------------ render
-  function render(t) {
-    t = ((t % DURATION) + DURATION) % DURATION;
-    drawViz(t);
+  function render(time) {
+    const song = ((time % DURATION) + DURATION) % DURATION;   // position in the soundtrack
+    drawViz(song);
+    const t = song % PERIOD;                                // position in this run of the app
     const live = t < T.reset ? t : -1;               // after the reset the app is back to its first state
 
     // Content fades out and back in around the reset.
@@ -452,17 +468,24 @@
     }
     for (; c < chipEls.length; c++) chipEls[c].style.display = 'none';
 
-    // Panel: chords and beats
-    const bar = Math.floor(t / BAR);
-    const inBar = (t % BAR) / BAR;
+    // Panel: the mood now playing, its chords and its beat
+    const seg = segmentAt(song);
+    const BEAT = 60 / seg.bpm;
+    const SPAN = BEAT * 4 * seg.bars_per_chord;
+    const local = song - seg.start + seg.from;            // position in this mood's own score
+    $('mood').textContent = `${seg.name} · ${seg.key} · ${seg.bpm} BPM`;
+    [...$('moods').children].forEach((el) => { el.className = el.textContent === seg.name ? 'on' : ''; });
+    const chordNow = Math.floor(local / SPAN) % seg.chords.length;
+    const inChord = (local % SPAN) / SPAN;
     [...$('chords').children].forEach((el, i) => {
-      const active = bar % 4 === i;
+      const active = chordNow === i;
+      el.firstElementChild.textContent = seg.chords[i] || '';
       el.style.background = active ? '#1d2638' : '';
       el.style.color = active ? '#fff' : '';
-      el.lastElementChild.style.width = active ? `${inBar * 100}%` : '0';
+      el.lastElementChild.style.width = active ? `${inChord * 100}%` : '0';
     });
-    const beat = Math.floor(t / BEAT);
-    const glow = Math.exp(-(t - beat * BEAT) * 4.5);
+    const beat = Math.floor(local / BEAT);
+    const glow = Math.exp(-(local - beat * BEAT) * 4.5);
     [...$('beats').children].forEach((el, i) => {
       const g = beat % 4 === i ? glow : 0;
       el.style.background = `rgb(${lerp(42, 13, g)},${lerp(44, 153, g)},${lerp(51, 255, g)})`;
@@ -479,7 +502,7 @@
       const e = past[past.length - 1 - j];
       if (!e) { el.style.display = 'none'; continue; }
       el.style.display = '';
-      el.children[0].textContent = stamp(e.t);
+      el.children[0].textContent = stamp(e.t + Math.floor(song / PERIOD) * PERIOD);
       el.children[1].textContent = SOUND[e.type];
       el.children[2].textContent = e.type;
       const y = j * 64 - (1 - slide) * 64;
@@ -492,7 +515,11 @@
 
   // ------------------------------------------------------------ start
   function cues() {
-    return EVENTS.map((e) => ({ t: +e.t.toFixed(3), type: e.type, pan: +clamp((e.x - 540) / 540 * 0.6, -0.6, 0.6).toFixed(2) }));
+    const out = [];
+    for (let k = 0; k * PERIOD < DURATION - 1e-6; k++) {
+      for (const e of EVENTS) out.push({ t: +(e.t + k * PERIOD).toFixed(3), type: e.type, pan: +clamp((e.x - 540) / 540 * 0.6, -0.6, 0.6).toFixed(2) });
+    }
+    return out;
   }
 
   function fit() {
@@ -505,13 +532,12 @@
     fit();
     measure();
     build();
-    window.DURATION = DURATION;
-    window.BPM = BPM;
-    window.CUES = cues();
+    setSegments(SEGMENTS);
     window.render = render;
     if (exporting) return render(0);
-    // The score's spectrum, if it has been rendered (tools/make-video.mjs writes it).
-    return fetch('../media/spectrum.json').then((r) => r.json()).then(window.setSpectrum).catch(() => {}).then(play);
+    // The soundtrack's plan and spectrum, if they have been rendered (tools/make-video.mjs writes them).
+    const load = (file, use) => fetch(`../media/${file}`).then((r) => r.json()).then(use).catch(() => {});
+    return load('segments.json', setSegments).then(() => load('spectrum.json', window.setSpectrum)).then(play);
   });
 
   function play() {

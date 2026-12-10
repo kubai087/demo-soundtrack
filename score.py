@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-Demo soundtrack: a warm, soft score plus UI sound effects that land on the
-exact moments the cursor clicks. Everything is synthesised; no samples.
+Demo soundtrack: a score in one of seven moods plus UI sound effects that
+land on the exact moments the cursor clicks. Everything is synthesised; no samples.
 
+    python3 score.py --list
     python3 score.py --seconds 12.8 --out music.wav
-    python3 score.py --seconds 30 --mood soft --bpm 72 --cues cues.json --loop
+    python3 score.py --seconds 30 --mood drive --cues cues.json --loop
     ffmpeg -i demo.mp4 -i music.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 256k -shortest demo-sound.mp4
 
 cues.json is a list of {"t": seconds, "type": "click", "pan": -1..1, "gain": 1}.
@@ -19,15 +20,72 @@ SR = 44100
 rng = np.random.default_rng(7)
 
 # ------------------------------------------------------------------ harmony
-# Chords as MIDI notes, voiced around middle C. One chord per bar.
+# Each mood: tempo, key, a four-chord loop (names, and the MIDI notes actually
+# played, voiced around middle C), and how it is arranged. Run
+# `python3 score.py --list` to print every chord's notes next to its name.
+# Arrangement keys (all optional):
+#   bars        bars per chord (default 1)
+#   drums       default for --drums: 'none' or a pattern in DRUMS (default 'soft')
+#   arp         'steady' plucked arpeggio (default) or 'sparse' long plucks
+#   arp_pattern, arp_rate   which chord notes the arpeggio plays, and notes per beat
+#   bass        'offbeat' eighths (default), 'rolling' sixteenths, 'twice' (beats 1 and 3)
+#               or 'sustain' (one sub-bass note per chord)
+#   open_hats   open hats on the off-beats plus sixteenth ticks
+#   riser       a noise swell over the last bar of every 4-bar phrase, a crash on the next one's first beat,
+#               and no kick for the two beats before it
+#   pump        how far the kick ducks the music (default 0.5, about 6 dB)
+#   reverb, wet reverb length in seconds (default 1.8) and level (default 0.1)
+#   pad_attack, pad_release, pad_send   the pad's envelope and reverb send
+#   lp          low-pass on the mix, in Hz (default 10000)
 MOODS = {
-    # warm major, bouncy: the launch film's feel
-    'warm':  {'bpm': 112, 'prog': [[53, 57, 60, 64], [55, 59, 62, 67], [52, 55, 59, 64], [57, 60, 64, 67]]},  # Fmaj7 G Em7 Am7
-    # soft minor, slow: most tips (A minor / D minor around 72 BPM)
-    'soft':  {'bpm': 72,  'prog': [[57, 60, 64, 67], [53, 57, 60, 64], [48, 55, 60, 64], [55, 59, 62, 69]]},  # Am7 Fmaj7 Cadd9 G6
-    # bright major, airy: D major tips
-    'bright': {'bpm': 96, 'prog': [[50, 54, 57, 61], [47, 50, 54, 57], [43, 50, 54, 59], [45, 52, 55, 61]]},  # Dmaj7 Bm7 Gmaj7 A7
+    'soft': {
+        'name': 'Soft', 'bpm': 72, 'key': 'A minor',
+        'chords': ['Am7', 'Fmaj7', 'Cadd9', 'G6'],
+        'prog': [[57, 60, 64, 67], [53, 57, 60, 64], [48, 55, 62, 64], [55, 59, 62, 64]],
+    },
+    'bright': {
+        'name': 'Bright', 'bpm': 96, 'key': 'D major',
+        'chords': ['Dmaj7', 'Bm7', 'Gmaj7', 'A7'],
+        'prog': [[50, 54, 57, 61], [47, 50, 54, 57], [43, 50, 54, 59], [45, 52, 55, 61]],
+    },
+    'warm': {
+        'name': 'Warm', 'bpm': 112, 'key': 'C major',
+        'chords': ['Cmaj7', 'Am7', 'Fmaj7', 'G'],
+        'prog': [[48, 55, 59, 64], [57, 60, 64, 67], [53, 57, 60, 64], [55, 59, 62, 67]],
+    },
+    'drive': {
+        'name': 'Drive', 'bpm': 120, 'key': 'A minor',
+        'chords': ['Am(add9)', 'Fmaj7', 'C', 'G'],
+        'prog': [[57, 60, 64, 71], [53, 57, 60, 64], [48, 55, 60, 64], [55, 59, 62, 67]],
+        'drums': 'full', 'bass': 'rolling', 'open_hats': True, 'riser': True, 'pump': 0.62, 'lp': 12000,
+    },
+    'dream': {
+        'name': 'Dream', 'bpm': 84, 'key': 'C major',
+        'chords': ['Cmaj9', 'Am9', 'Fmaj9', 'G6/9'],
+        'prog': [[48, 55, 59, 62, 64], [45, 52, 55, 59, 60], [41, 48, 52, 55, 57], [43, 50, 52, 57, 59]],
+        'bars': 2, 'arp_pattern': [0, 2, 4, 1, 3, 2, 4, 3], 'bass': 'twice', 'pad_attack': 0.8, 'pad_release': 1.4,
+    },
+    'night': {
+        'name': 'Night', 'bpm': 100, 'key': 'D minor',
+        'chords': ['Dm7', 'Bbmaj7', 'Gm7', 'Am7'],
+        'prog': [[50, 53, 57, 60], [46, 50, 53, 57], [43, 50, 53, 58], [45, 52, 55, 60]],
+        'drums': 'half', 'arp_rate': 2, 'lp': 7000,
+    },
+    'ambient': {
+        'name': 'Ambient', 'bpm': 66, 'key': 'D minor',
+        'chords': ['Dm9', 'Bbmaj7', 'Fmaj7', 'Csus2'],
+        'prog': [[50, 53, 57, 60, 64], [46, 53, 57, 62], [53, 57, 60, 64], [48, 55, 60, 62]],
+        'bars': 2, 'drums': 'none', 'arp': 'sparse', 'bass': 'sustain', 'reverb': 3.5, 'wet': 0.14,
+        'pad_attack': 1.4, 'pad_release': 2.0, 'pad_send': 0.6,
+    },
 }
+# Drum patterns: kick and clap positions in beats from the start of each bar.
+DRUMS = {
+    'soft': {'kick': [0, 2], 'clap': []},                         # kick on 1 and 3
+    'full': {'kick': [0, 1, 2, 3], 'clap': [1, 3]},               # kick every beat, clap on 2 and 4
+    'half': {'kick': [0, 2.5], 'clap': [2], 'ticks': True},       # half-time: clap on 3, sixteenth ticks
+}
+NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
 
 
 def midi(n):
@@ -45,10 +103,16 @@ def env_ar(t, attack, release, dur):
 
 
 # ------------------------------------------------------------------ voices
-def pad(f, dur, gain):
+def pad(f, dur, gain, attack=0.35, release=0.8):
     t = tline(dur)
     v = np.sin(2 * np.pi * f * t) + 0.55 * np.sin(2 * np.pi * f * 1.005 * t + 1.3) + 0.18 * np.sin(4 * np.pi * f * t)
-    return v * env_ar(t, 0.35, 0.8, dur) * gain
+    return v * env_ar(t, attack, release, dur) * gain
+
+
+def sub(f, dur, gain):
+    """A sustained sine an octave under the chord, for moods without a bass line."""
+    t = tline(dur)
+    return (np.sin(2 * np.pi * f * t) + 0.12 * np.sin(4 * np.pi * f * t)) * env_ar(t, 0.6, 1.2, dur) * gain
 
 
 def pluck(f, gain, dur=0.5, bright=0.3, decay=10.0):
@@ -143,7 +207,9 @@ SFX_GAIN = {'click': 0.12, 'tap': 0.1, 'tick': 0.06, 'toggle': 0.08, 'pop': 0.1,
 def render(seconds, mood, bpm, key, drums, cues, loop):
     beat = 60.0 / bpm
     bar = beat * 4
-    prog = [[n + key for n in ch] for ch in MOODS[mood]['prog']]
+    M = MOODS[mood]
+    prog = [[n + key for n in ch] for ch in M['prog']]
+    span = bar * M.get('bars', 1)    # length of one chord
     tail = bar if loop else 0.0      # for a loop, render one extra bar and fold it onto the start
     N = int((seconds + tail) * SR)
     # Three buses: music (ducks), drums, and UI effects; plus a reverb send.
@@ -163,52 +229,113 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
             SEND[i0:i0 + len(s)] += s * send
 
     end = seconds + tail
-    groove_in = bar  # the first bar is pad and arpeggio only
-    chord = lambda t: prog[int(t // bar) % len(prog)]
+    groove_in = bar  # no kick, clap, ticks or bass line in the first bar (hats and a sustained bass still play)
+    chord = lambda t: prog[int(t // span) % len(prog)]
+    phrase = bar * 4
+    riser = M.get('riser', False)
 
-    # Pad: one chord a bar, slightly louder once the groove is in.
+    # Pad: one chord per span, slightly quieter for the first chord.
     b = 0
-    while b * bar < end:
+    overlap = M.get('pad_release', 0.8) * 0.75
+    while b * span < end:
         for n in prog[b % len(prog)]:
-            put(b * bar, pad(midi(n), bar + 0.6, 0.03 if b == 0 else 0.034), pan=rng.uniform(-0.5, 0.5), send=0.45)
+            put(b * span, pad(midi(n), span + overlap, 0.03 if b == 0 else 0.034, M.get('pad_attack', 0.35), M.get('pad_release', 0.8)),
+                pan=rng.uniform(-0.5, 0.5), send=M.get('pad_send', 0.45))
         b += 1
 
-    # Arpeggio: eighths in the first bar, sixteenths after (eighths in slow moods).
-    step_fast = beat / 4 if bpm >= 96 else beat / 2
-    t, i = 0.0, 0
-    while t < end:
-        n = chord(t)[[0, 2, 1, 3, 2, 1, 3, 2][i % 8]] + 12
-        g = t >= groove_in
-        put(t, pluck(midi(n), 0.05 if g else 0.07, 0.4), pan=(-0.3 if i % 2 else 0.3), send=0.3)
-        t += step_fast if g else beat / 2
-        i += 1
+    if M.get('arp', 'steady') == 'steady':
+        # Arpeggio: eighths in the first bar, then sixteenths from 96 BPM up (eighths below,
+        # or whatever the mood sets).
+        step_fast = beat / M.get('arp_rate', 4 if bpm >= 96 else 2)
+        pattern = M.get('arp_pattern', [0, 2, 1, 3, 2, 1, 3, 2])
+        t, i = 0.0, 0
+        while t < end:
+            n = chord(t)[pattern[i % len(pattern)]] + 12
+            g = t >= groove_in
+            put(t, pluck(midi(n), 0.05 if g else 0.07, 0.4), pan=(-0.3 if i % 2 else 0.3), send=0.3)
+            t += step_fast if g else beat / 2
+            i += 1
+    else:
+        # Sparse: on roughly one eighth in four, a long, soft pluck from the chord, one or two octaves up.
+        t = 0.0
+        while t < end:
+            if rng.random() < 0.26:
+                ch = chord(t)
+                n = ch[rng.integers(len(ch))] + (24 if rng.random() < 0.3 else 12)
+                put(t, pluck(midi(n), 0.055, 1.8, bright=0.15, decay=2.4), pan=rng.uniform(-0.5, 0.5), send=0.6)
+            t += beat / 2
 
-    # Bass: off-beat eighths once the groove is in.
-    t = groove_in
-    while t < end:
-        if round((t % beat) / (beat / 2)) == 1:
-            put(t, bass(midi(chord(t)[0] - 12), min(0.3, beat * 0.45), 0.24))
-        t += beat / 2
+    style = M.get('bass', 'offbeat')
+    if style == 'offbeat':
+        # Bass: off-beat eighths once the groove is in.
+        t = groove_in
+        while t < end:
+            if round((t % beat) / (beat / 2)) == 1:
+                put(t, bass(midi(chord(t)[0] - 12), min(0.3, beat * 0.45), 0.24))
+            t += beat / 2
+    elif style == 'rolling':
+        # Rolling bass: the three sixteenths after each beat, leaving the beat to the kick.
+        t = groove_in
+        while t < end:
+            if round((t % beat) / (beat / 4)) % 4 != 0:
+                put(t, bass(midi(chord(t)[0] - 12), beat / 4 * 0.85, 0.2))
+            t += beat / 4
+    elif style == 'twice':
+        # A long bass note on beats 1 and 3, kept at or above A1 so it stays audible.
+        t = groove_in
+        while t < end:
+            n = chord(t)[0] - 12
+            while n < 33:
+                n += 12
+            put(t, bass(midi(n), beat * 1.7, 0.26))
+            t += beat * 2
+    else:
+        # Sustained sub bass, one long note per chord.
+        b = 0
+        while b * span < end:
+            put(b * span, sub(midi(prog[b % len(prog)][0] - 12), span + 0.5, 0.16))
+            b += 1
 
     kicks = []
     if drums != 'none':
         K = kick(0.3 if drums == 'soft' else 0.34)
-        t = groove_in
-        while t < end:
-            put(t, K, bus='d')
-            kicks.append(t)
-            t += beat if drums == 'full' else bar / 2       # 'soft': kick on 1 and 3 only
+        pat = DRUMS[drums]
+        b = int(round(groove_in / bar))
+        while b * bar < end:
+            for k in pat['kick']:
+                t = b * bar + k * beat
+                # Before each new phrase, a build drops the kick for the last two beats.
+                if t < end and not (riser and t % phrase >= phrase - 2 * beat - 1e-6):
+                    put(t, K, bus='d')
+                    kicks.append(t)
+            b += 1
+        ticks = M.get('open_hats') or pat.get('ticks')
         t = 0.0
         while t < end:                                      # off-beat hats
             if round((t % beat) / (beat / 2)) == 1:
-                put(t, noise(0.1, 26, 7000, 12000, 0.035), pan=0.25, bus='d')
-            t += beat / 2
-        if drums == 'full':                                 # clap on 2 and 4
-            t = groove_in
-            while t < end:
-                if round((t % bar) / beat) in (1, 3):
-                    put(t, noise(0.2, 24, 1200, 4500, 0.1), pan=-0.1, send=0.25, bus='d')
-                t += beat
+                if M.get('open_hats'):
+                    put(t, noise(0.16, 16, 6500, 12000, 0.05), pan=0.25, bus='d')
+                else:
+                    put(t, noise(0.1, 26, 7000, 12000, 0.035), pan=0.25, bus='d')
+            elif ticks and t >= groove_in and round((t % beat) / (beat / 4)) % 2 == 1:
+                put(t, noise(0.03, 90, 8000, 12000, 0.016), pan=-0.2, bus='d')   # sixteenth ticks
+            t += beat / 4 if ticks else beat / 2
+        b = int(round(groove_in / bar))
+        while b * bar < end:                                # claps
+            for k in pat['clap']:
+                if b * bar + k * beat < end:
+                    put(b * bar + k * beat, noise(0.2, 24, 1200, 4500, 0.1), pan=-0.1, send=0.25, bus='d')
+            b += 1
+
+    if riser:
+        # A noise that swells over the last bar of each phrase, then a crash on the next downbeat.
+        p = phrase
+        while p < end:
+            rt = tline(bar)
+            r = noise(bar, 0, 900, 9000, 1.0) * (rt / bar) ** 2.2 * 0.07
+            put(p - bar, r, send=0.3, bus='d')
+            put(p, noise(1.6, 2.6, 2500, 12000, 0.07), pan=0.1, send=0.3, bus='d')
+            p += phrase
 
     # UI sound effects, exactly on their cues (not quantised: they follow the cursor, not the beat).
     sfx_at = []
@@ -220,7 +347,8 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
     # Sidechain: music ducks on each kick, and dips 2 dB under each effect so the click reads.
     duck = np.ones(N)
     dt = tline(0.45)
-    pump = np.where(dt > 0.004, 1 - 0.5 * np.exp(-dt / 0.09), 0.5)
+    depth = M.get('pump', 0.5)
+    pump = np.where(dt > 0.004, 1 - depth * np.exp(-dt / 0.09), 1 - depth)
     for tk in kicks:
         i0 = int(tk * SR); seg = duck[i0:i0 + len(pump)]
         np.minimum(seg, pump[:len(seg)], out=seg)
@@ -229,17 +357,20 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
         i0 = int(ts * SR); seg = duck[i0:i0 + len(dip)]
         np.minimum(seg, dip[:len(seg)], out=seg)
 
-    # Reverb: convolve the send with 1.8 s of decaying, darkened noise.
-    ir_t = tline(1.8)
-    ir = onepole_lp(rng.uniform(-1, 1, len(ir_t)), 4000) * np.exp(-ir_t * 3.2)
+    # Reverb: convolve the send with 1.8 s (or the mood's length) of decaying, darkened noise.
+    rlen = M.get('reverb', 1.8)
+    ir_t = tline(rlen)
+    ir = onepole_lp(rng.uniform(-1, 1, len(ir_t)), 4000) * np.exp(-ir_t * 3.2 * 1.8 / rlen)
     ir /= np.abs(ir).sum() / 40
     size = 1 << int(np.ceil(np.log2(N + len(ir))))
     rev = np.fft.irfft(np.fft.rfft(SEND, size) * np.fft.rfft(ir, size), size)[:N]
     revR = np.roll(rev, int(0.011 * SR))
 
-    L = ML * duck + DL + FL + rev * 0.1 * duck
-    R = MR * duck + DR + FR + revR * 0.1 * duck
-    L, R = onepole_lp(L, 10000), onepole_lp(R, 10000)   # keep the top soft
+    wet = M.get('wet', 0.1)
+    L = ML * duck + DL + FL + rev * wet * duck
+    R = MR * duck + DR + FR + revR * wet * duck
+    lp = M.get('lp', 10000)
+    L, R = onepole_lp(L, lp), onepole_lp(R, lp)   # keep the top soft
 
     n = int(seconds * SR)
     if loop:   # fold the extra bar onto the start so the end flows into the beginning
@@ -290,24 +421,37 @@ def analyze(audio, fps, bands=24):
             'level': (lout * 100).round().astype(int).tolist()}
 
 
+def write_wav(path, audio):
+    pcm = (np.clip(audio, -1, 1) * 32767).astype('<i2')
+    with wave.open(path, 'wb') as w:
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR); w.writeframes(pcm.tobytes())
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--seconds', type=float, required=True, help='length of the video')
+    ap.add_argument('--seconds', type=float, help='length of the video')
+    ap.add_argument('--list', action='store_true', help='print every mood: tempo, key, chords and their notes')
     ap.add_argument('--mood', choices=MOODS, default='soft')
     ap.add_argument('--bpm', type=float, help='defaults to the mood\'s tempo')
     ap.add_argument('--key', type=int, default=0, help='transpose in semitones, e.g. -7 for A minor -> D minor')
-    ap.add_argument('--drums', choices=['none', 'soft', 'full'], default='soft')
+    ap.add_argument('--drums', choices=['none', *DRUMS], help='defaults to the mood\'s pattern (soft for most)')
     ap.add_argument('--cues', help='JSON list of {t, type, pan, gain}')
     ap.add_argument('--loop', action='store_true', help='make the end flow into the start, for looping demos')
     ap.add_argument('--out', default='music.wav')
     ap.add_argument('--spectrum', help='also write per-frame band levels as JSON, for a visualiser')
     ap.add_argument('--fps', type=float, default=60, help='frame rate for --spectrum')
     a = ap.parse_args()
+    if a.list:
+        for k, m in MOODS.items():
+            print(f"{k:8} {m['bpm']:>3} BPM  {m['key']:8}  " + '  '.join(
+                f"{name} ({' '.join(NOTE_NAMES[n % 12] for n in notes)})" for name, notes in zip(m['chords'], m['prog'])))
+        return
+    if a.seconds is None:
+        ap.error('--seconds is required')
     cues = json.load(open(a.cues)) if a.cues else []
-    audio = render(a.seconds, a.mood, a.bpm or MOODS[a.mood]['bpm'], a.key, a.drums, cues, a.loop)
-    pcm = (np.clip(audio, -1, 1) * 32767).astype('<i2')
-    with wave.open(a.out, 'wb') as w:
-        w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR); w.writeframes(pcm.tobytes())
+    drums = a.drums or MOODS[a.mood].get('drums', 'soft')
+    audio = render(a.seconds, a.mood, a.bpm or MOODS[a.mood]['bpm'], a.key, drums, cues, a.loop)
+    write_wav(a.out, audio)
     print(f'wrote {a.out}: {a.seconds}s, {a.mood}, {a.bpm or MOODS[a.mood]["bpm"]} BPM, {len(cues)} cues')
     if a.spectrum:
         with open(a.spectrum, 'w') as fh:

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Reads the demo's cues, renders the score and its spectrum with score.py,
-// records demo/index.html frame by frame with the spectrum driving the
-// dithered visualiser, and muxes picture and sound into one video.
+// Plans a soundtrack that moves through every mood (tools/reel.py), reads the
+// demo's cues for that length, renders the music and its spectrum, records
+// demo/index.html frame by frame with the spectrum driving the dithered
+// visualiser, and muxes picture and sound into one video.
 //
-//   node tools/make-video.mjs [--fps 60] [--scale 2] [--out media/demo.mp4] [--mood soft]
+//   node tools/make-video.mjs [--fps 60] [--scale 2] [--out media/demo.mp4]
 //
 // Needs Node 22+, Python 3 with numpy, ffmpeg, and a Chrome or Chromium
 // (set CHROME=/path/to/chrome if it is not found).
@@ -20,7 +21,6 @@ const args = Object.fromEntries(
 const FPS = Number(args.fps || 60);
 const SCALE = Number(args.scale || 2);
 const OUT = path.resolve(args.out || path.join(root, 'media/demo.mp4'));
-const MOOD = args.mood || 'soft';
 const [W, H] = [1080, 1440];
 
 function findChrome() {
@@ -106,21 +106,25 @@ await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceSc
 await send('Page.navigate', { url: `${pathToFileURL(path.join(root, 'demo/index.html'))}?export` });
 for (let i = 0; i < 100 && !(await evaluate('!!window.demoReady')); i++) await new Promise((r) => setTimeout(r, 50));
 await evaluate('window.demoReady');
+
+// The plan first: which moods play when. The page needs it to know its length and its cues.
+const media = path.dirname(OUT);
+fs.mkdirSync(media, { recursive: true });
+const segmentsFile = path.join(media, 'segments.json');
+run('python3', [path.join(root, 'tools/reel.py'), '--segments', segmentsFile]);
+await evaluate(`setSegments(${fs.readFileSync(segmentsFile, 'utf8')})`);
 const duration = await evaluate('window.DURATION');
-const bpm = await evaluate('window.BPM');
 const cues = await evaluate('window.CUES');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-soundtrack-out-'));
 const silent = path.join(work, 'video.mp4');
-const cuesFile = path.join(path.dirname(OUT), 'cues.json');
-fs.mkdirSync(path.dirname(OUT), { recursive: true });
+const cuesFile = path.join(media, 'cues.json');
 fs.writeFileSync(cuesFile, `${JSON.stringify(cues, null, 2)}\n`);
 
-// The score first, so its spectrum can drive the visualiser frame by frame.
+// Then the music, so its spectrum can drive the visualiser frame by frame.
 const music = path.join(work, 'music.wav');
-const spectrumFile = path.join(path.dirname(OUT), 'spectrum.json');
-run('python3', [path.join(root, 'score.py'), '--seconds', String(duration), '--bpm', String(bpm), '--mood', MOOD,
-  '--cues', cuesFile, '--loop', '--out', music, '--spectrum', spectrumFile, '--fps', String(FPS)]);
+const spectrumFile = path.join(media, 'spectrum.json');
+run('python3', [path.join(root, 'tools/reel.py'), '--cues', cuesFile, '--out', music, '--spectrum', spectrumFile, '--fps', String(FPS)]);
 await evaluate(`setSpectrum(${fs.readFileSync(spectrumFile, 'utf8')})`);
 
 const frames = Math.round(duration * FPS);
@@ -145,4 +149,4 @@ process.stdout.write('\r100%\n');
 run('ffmpeg', ['-v', 'error', '-y', '-i', silent, '-i', music, '-map', '0:v', '-map', '1:a', '-c:v', 'copy',
   '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ar', '48000', '-c:a', 'aac', '-b:a', '256k', '-shortest', '-movflags', '+faststart', OUT]);
 fs.rmSync(work, { recursive: true, force: true });
-console.log(`wrote ${OUT}, ${cuesFile} and ${spectrumFile}`);
+console.log(`wrote ${OUT}, ${segmentsFile}, ${cuesFile} and ${spectrumFile}`);

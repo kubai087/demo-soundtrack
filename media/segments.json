@@ -1,0 +1,114 @@
+[
+ {
+  "mood": "soft",
+  "name": "Soft",
+  "key": "A minor",
+  "bpm": 72,
+  "chords": [
+   "Am7",
+   "Fmaj7",
+   "Cadd9",
+   "G6"
+  ],
+  "bars_per_chord": 1,
+  "start": 0.0,
+  "length": 6.6667,
+  "from": 3.3333
+ },
+ {
+  "mood": "dream",
+  "name": "Dream",
+  "key": "C major",
+  "bpm": 84,
+  "chords": [
+   "Cmaj9",
+   "Am9",
+   "Fmaj9",
+   "G6/9"
+  ],
+  "bars_per_chord": 2,
+  "start": 6.6667,
+  "length": 8.5714,
+  "from": 2.8571
+ },
+ {
+  "mood": "bright",
+  "name": "Bright",
+  "key": "D major",
+  "bpm": 96,
+  "chords": [
+   "Dmaj7",
+   "Bm7",
+   "Gmaj7",
+   "A7"
+  ],
+  "bars_per_chord": 1,
+  "start": 15.2381,
+  "length": 7.5,
+  "from": 2.5
+ },
+ {
+  "mood": "warm",
+  "name": "Warm",
+  "key": "C major",
+  "bpm": 112,
+  "chords": [
+   "Cmaj7",
+   "Am7",
+   "Fmaj7",
+   "G"
+  ],
+  "bars_per_chord": 1,
+  "start": 22.7381,
+  "length": 8.5714,
+  "from": 2.1429
+ },
+ {
+  "mood": "night",
+  "name": "Night",
+  "key": "D minor",
+  "bpm": 100,
+  "chords": [
+   "Dm7",
+   "Bbmaj7",
+   "Gm7",
+   "Am7"
+  ],
+  "bars_per_chord": 1,
+  "start": 31.3095,
+  "length": 7.2,
+  "from": 2.4
+ },
+ {
+  "mood": "drive",
+  "name": "Drive",
+  "key": "A minor",
+  "bpm": 120,
+  "chords": [
+   "Am(add9)",
+   "Fmaj7",
+   "C",
+   "G"
+  ],
+  "bars_per_chord": 1,
+  "start": 38.5095,
+  "length": 8.0,
+  "from": 6.0
+ },
+ {
+  "mood": "ambient",
+  "name": "Ambient",
+  "key": "D minor",
+  "bpm": 66,
+  "chords": [
+   "Dm9",
+   "Bbmaj7",
+   "Fmaj7",
+   "Csus2"
+  ],
+  "bars_per_chord": 2,
+  "start": 46.5095,
+  "length": 7.2727,
+  "from": 0.0
+ }
+]
