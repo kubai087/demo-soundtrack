@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Demo soundtrack: a score in one of seven moods plus UI sound effects that
+Demo soundtrack: a score in one of eight moods plus UI sound effects that
 land on the exact moments the cursor clicks. Everything is synthesised; no samples.
 
     python3 score.py --list
@@ -28,8 +28,13 @@ rng = np.random.default_rng(7)
 #   drums       default for --drums: 'none' or a pattern in DRUMS (default 'soft')
 #   arp         'steady' plucked arpeggio (default) or 'sparse' long plucks
 #   arp_pattern, arp_rate   which chord notes the arpeggio plays, and notes per beat
-#   bass        'offbeat' eighths (default), 'rolling' sixteenths, 'twice' (beats 1 and 3)
-#               or 'sustain' (one sub-bass note per chord)
+#   bass        'offbeat' eighths (default), 'rolling' sixteenths, 'twice' (beats 1 and 3),
+#               'sustain' (one sub-bass note per chord) or 'walk' (root on 1, a passing fifth,
+#               root on the and of 3, a lift to the octave)
+#   swing       how late every second sixteenth comes, as a fraction of a sixteenth (default 0)
+#   keys        electric piano chords: held on beat 1, pushed on the and of 3
+#   melody      a lead line over the chord loop: [chord, beat, MIDI note, beats long] for
+#               each note, the chord counted from 0; it repeats with the loop
 #   open_hats   open hats on the off-beats plus sixteenth ticks
 #   riser       a noise swell over the last bar of every 4-bar phrase, a crash on the next one's first beat,
 #               and no kick for the two beats before it
@@ -86,6 +91,19 @@ MOODS = {
         'presence': 3, 'hats': 2, 'width': 4,
         'drums': 'half', 'arp_rate': 2, 'lp': 7000,
     },
+    'soul': {
+        'name': 'Soul', 'bpm': 86, 'key': 'D minor',
+        'chords': ['Bbmaj9', 'Am9', 'Dm9', 'Cadd9'],
+        'prog': [[46, 57, 60, 62, 65], [45, 55, 59, 60, 64], [50, 57, 60, 64, 65], [48, 55, 60, 62, 64]],
+        'presence': 2, 'hats': 2.5, 'width': 3, 'lp': 8000, 'pump': 0.25,
+        'drums': 'soul', 'arp_rate': 2, 'arp_pattern': [1, 3, 2, 4, 3, 4, 2, 3], 'bass': 'walk', 'swing': 0.32, 'keys': True,
+        'melody': [
+            [0, 0, 74, 1], [0, 1, 77, 0.5], [0, 1.5, 76, 0.5], [0, 2, 72, 1], [0, 3, 69, 1],
+            [1, 0.5, 67, 0.5], [1, 1, 69, 0.5], [1, 1.5, 72, 0.5], [1, 2, 76, 1.5], [1, 3.5, 74, 0.5],
+            [2, 0, 77, 1], [2, 1, 76, 0.5], [2, 1.5, 74, 0.5], [2, 2, 69, 1], [2, 3, 72, 0.5], [2, 3.5, 74, 0.5],
+            [3, 0, 76, 1.5], [3, 1.5, 74, 0.5], [3, 2, 72, 0.5], [3, 2.5, 67, 1], [3, 3.5, 69, 0.5],
+        ],
+    },
     'ambient': {
         'name': 'Ambient', 'bpm': 66, 'key': 'D minor',
         'chords': ['Dm9', 'Bbmaj7', 'Fmaj7', 'Csus2'],
@@ -100,6 +118,9 @@ DRUMS = {
     'soft': {'kick': [0, 2], 'clap': []},                         # kick on 1 and 3
     'full': {'kick': [0, 1, 2, 3], 'clap': [1, 3]},               # kick every beat, clap on 2 and 4
     'half': {'kick': [0, 2.5], 'clap': [2], 'ticks': True},       # half-time: clap on 3, sixteenth ticks
+    # Soul: kick on 1 and the and of 3 (plus a soft one before 3 every second bar), snare on
+    # 2 and 4, a ghost snare that moves between bars, sixteenth ticks.
+    'soul': {'kick': [0, 2.5], 'clap': [], 'snare': [1, 3], 'ghost': [2.25, 3.75], 'soft_kick': 1.75, 'ticks': True},
 }
 NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
 
@@ -167,6 +188,41 @@ def bass(f, dur, gain):
     t = tline(dur)
     v = np.sin(2 * np.pi * f * t) + 0.3 * np.sin(4 * np.pi * f * t) + 0.08 * np.sin(6 * np.pi * f * t)
     return v * np.clip(t / 0.006, 0, 1) * np.exp(-t * 4) * np.clip((dur - t) / 0.02, 0, 1) * gain
+
+
+def keys(f, dur, gain):
+    """An electric piano note: two sine operators, the modulation fading fast, a slow tremolo."""
+    return _keys(f, dur) * gain
+
+
+@functools.lru_cache(maxsize=None)
+def _keys(f, dur):
+    t = tline(dur + 0.6)
+    mod = np.sin(2 * np.pi * f * t) * 0.8 * np.exp(-t * 3)
+    e = np.clip(t / 0.003, 0, 1) * np.exp(-t * 1.1) * np.where(t > dur, np.exp(-(t - dur) * 9), 1)
+    v = np.sin(2 * np.pi * f * t + mod) * e * (0.9 + 0.1 * np.sin(2 * np.pi * 5 * t))
+    v = onepole_lp(v, 3600)
+    v.flags.writeable = False
+    return v
+
+
+def lead(f, dur, gain):
+    """A soft lead: a triangle and a little of its octave, with a vibrato that comes in late."""
+    t = tline(dur + 0.4)
+    vib = 1 + 0.004 * np.clip(t / 0.4, 0, 1) * np.sin(2 * np.pi * 5.2 * t)
+    ph = np.cumsum(f * vib) / SR
+    ph -= np.floor(ph)
+    v = (1 - 4 * np.abs(ph - 0.5)) + 0.25 * np.sin(4 * np.pi * ph)
+    e = np.clip(t / 0.018, 0, 1) * np.where(t < dur, 1 - 0.3 * t / max(dur, 0.2), 0.7 * np.exp(-(t - dur) * 14))
+    return onepole_lp(v * e, 3200) * gain
+
+
+def snare(gain):
+    """A soft snare: darkened noise and a short tone that drops in pitch."""
+    t = tline(0.3)
+    x = noise(0.3, 18, 900, 5500, 1.0)
+    tone = np.sin(2 * np.pi * (185 * t + 60 / 60 * (1 - np.exp(-t * 60)))) * np.exp(-t * 28)
+    return (x * 0.9 + tone * 0.55) * np.clip(t / 0.0008, 0, 1) * gain
 
 
 def kick(gain):
@@ -277,6 +333,9 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
             SEND[i0:i0 + len(sl)] += (sl + sr) * (send / np.sqrt(2))
 
     end = seconds + tail
+    # Swing: every second sixteenth comes a little late.
+    swing = M.get('swing', 0.0) * beat / 4
+    sw = lambda t: t + (swing if round(t / (beat / 4)) % 2 == 1 else 0.0)
     groove_in = bar  # no kick, clap, ticks or bass line in the first bar (hats and a sustained bass still play)
     chord = lambda t: prog[int(t // span) % len(prog)]
     phrase = bar * 4
@@ -348,11 +407,43 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
                 n += 12
             put(t, bass(midi(n), beat * 1.7, 0.26))
             t += beat * 2
+    elif style == 'walk':
+        # Root on 1, a passing fifth on the and of 2, the root again on the and of 3 and a
+        # lift to the octave on the and of 4.
+        b = int(round(drums_in / bar))
+        while b * bar < end and before_outro(b * bar):
+            root = chord(b * bar)[0] - 12
+            for at, n, length, g in [(0, root, 1.4, 0.26), (1.5, root + 7, 0.4, 0.17), (2.5, root, 0.9, 0.24), (3.5, root + 12, 0.3, 0.16)]:
+                t = b * bar + at * beat
+                if t < end:
+                    put(t, bass(midi(n), beat * length, g))
+            b += 1
     else:
         # Sustained sub bass, one long note per chord.
         b = 0
         while b * span < end:
             put(b * span, sub(midi(prog[b % len(prog)][0] - 12), span + 0.5, 0.16))
+            b += 1
+
+    if M.get('keys'):
+        # Electric piano: the chord without its root, held on beat 1 and pushed on the and of 3.
+        b = 0
+        while b * bar < end:
+            ch = chord(b * bar)
+            for at, length, g in [(0, 2.0, 0.05), (2.5, 1.25, 0.04)]:
+                for j, n in enumerate(ch[1:]):
+                    put(b * bar + at * beat + j * 0.01, keys(midi(n), beat * length, g), pan=(j - 1.5) * 0.2, send=0.3)
+            b += 1
+
+    if M.get('melody'):
+        # The lead line, repeating with the chord loop.
+        loop_len = span * len(prog)
+        b = 0
+        while b * loop_len < end:
+            for c, at, n, length in M['melody']:
+                t = sw(b * loop_len + c * span + at * beat)
+                if t < end:
+                    put(t, lead(midi(n + key), beat * length - 0.02, 0.06), pan=0.08, send=0.35)
             b += 1
 
     kicks = []
@@ -367,6 +458,18 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
                 if t < end and before_outro(t) and not (riser and t % phrase >= phrase - 2 * beat - 1e-6):
                     put(t, K, bus='d')
                     kicks.append(t)
+            if 'soft_kick' in pat and b % 2 == 1:
+                t = sw(b * bar + pat['soft_kick'] * beat)
+                if t < end and before_outro(t):
+                    put(t, K, gain=0.5, bus='d')
+            for k in pat.get('snare', []):
+                t = b * bar + k * beat
+                if t < end and before_outro(t):
+                    put(t, snare(0.11), pan=0.05, send=0.15, bus='d')
+            if pat.get('ghost'):
+                t = sw(b * bar + pat['ghost'][b % len(pat['ghost'])] * beat)
+                if t < end and before_outro(t):
+                    put(t, snare(0.025), pan=-0.1, bus='d')
             b += 1
         ticks = M.get('open_hats') or pat.get('ticks')
         hats = M.get('hats', 1.0)
@@ -378,7 +481,7 @@ def render(seconds, mood, bpm, key, drums, cues, loop):
                 else:
                     put(t, noise(0.1, 26, 7000, 12000, 0.035), pan=0.25, gain=hats, bus='d')
             elif ticks and t >= groove_in and (full(t) or not sections) and round((t % beat) / (beat / 4)) % 2 == 1:
-                put(t, noise(0.03, 90, 8000, 12000, 0.016), pan=-0.2, gain=hats, bus='d')   # sixteenth ticks
+                put(sw(t), noise(0.03, 90, 8000, 12000, 0.016), pan=-0.2, gain=hats, bus='d')   # sixteenth ticks
             t += beat / 4 if ticks else beat / 2
         b = int(round(groove_in / bar))
         while b * bar < end:                                # claps

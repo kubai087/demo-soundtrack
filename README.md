@@ -4,17 +4,17 @@
 
 **Background music and interaction sounds for UI demo videos, synthesised entirely in code.**
 
-This project adds sound to interface demo videos. An AI agent first identifies the time of every click and UI change in the video and selects a sound for each according to the type of interaction. A synthesis script then renders music in the chosen mood and places each sound on its exact frame. There are seven moods, from still ambient music to four-on-the-floor electronic. No audio samples are used, and the only dependency is numpy.
+This project adds sound to interface demo videos. An AI agent first identifies the time of every click and UI change in the video and selects a sound for each according to the type of interaction. A synthesis script then renders music in the chosen mood and places each sound on its exact frame. There are eight moods, from still ambient music to four-on-the-floor electronic. No audio samples are used, and the only dependency is numpy.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3](https://img.shields.io/badge/python-3-3776ab.svg)](#quick-start)
 [![numpy only](https://img.shields.io/badge/deps-numpy-013243.svg)](#quick-start)
 
-[![The demo: a task app playing all seven moods in turn](media/poster.jpg)](media/demo.mp4)
+[![The demo: a task app playing seven of the moods in turn](media/poster.jpg)](media/demo.mp4)
 
 ▶ **[Watch the demo video (with sound)](media/demo.mp4)**
 
-The demo shows a task management app in which each kind of interaction has its own sound, while the music moves through all seven moods. The background is a dithered audio visualisation driven by the actual spectrum of the music, with a ripple spreading from every sound. The panel below shows the current mood, key, tempo, chords and beat, and the most recent sounds.
+The demo shows a task management app in which each kind of interaction has its own sound, while the music moves through seven of the moods (all but `soul`). The background is a dithered audio visualisation driven by the actual spectrum of the music, with a ripple spreading from every sound. The panel below shows the current mood, key, tempo, chords and beat, and the most recent sounds.
 
 ## Contents
 
@@ -69,7 +69,7 @@ Rendering usually takes less than a second.
 | `--list` | Prints every mood's tempo, key and chords, with the notes each chord actually plays |
 | `--bpm` | Overrides the mood's default tempo |
 | `--key` | Transposition in semitones; for example, `-7` moves A minor to D minor |
-| `--drums` | Drum pattern: `none`, `soft` (kick on beats 1 and 3), `full` (kick on every beat, clap on 2 and 4) or `half` (kick on beat 1 and the second half of beat 3, clap on 3, hats on every sixteenth except the beat). Without it, each mood uses its own pattern. |
+| `--drums` | Drum pattern: `none`, `soft` (kick on beats 1 and 3), `full` (kick on every beat, clap on 2 and 4) `half` (kick on beat 1 and the second half of beat 3, clap on 3, hats on every sixteenth except the beat) or `soul` (kick on beat 1 and the second half of beat 3, a soft kick before beat 3 every second bar, snare on 2 and 4, a ghost snare, swung sixteenth hats). Without it, each mood uses its own pattern. |
 | `--cues` | File of sound cues; see [Interaction sounds](#interaction-sounds) for the format |
 | `--loop` | Renders one extra bar and folds it onto the start, so the end flows seamlessly into the beginning, for videos that loop. Without it, the end fades out. |
 | `--out` | Path of the output WAV file. Defaults to `music.wav`. |
@@ -86,11 +86,12 @@ Rendering usually takes less than a second.
 | `warm` | 112 BPM | C major | Cmaj7 → Am7 → Fmaj7 → G | Sixteenth-note arpeggio, off-beat bass, kick on 1 and 3 |
 | `night` | 100 BPM | D minor | Dm7 → B♭maj7 → Gm7 → Am7 | Eighth-note arpeggio, off-beat bass, half-time drums (`half`), a low-pass set to 7 kHz for fewer highs |
 | `drive` | 120 BPM | A minor | Am(add9) → Fmaj7 → C → G | Kick on every beat, clap on 2 and 4, open hats on the off-beats with sixteenth-note hats between, sixteenth-note arpeggio, rolling bass, deeper sidechain. In 4-bar phrases: a noise swell over the last bar, no kick for the last two beats, and a crash on the next phrase's first beat. The first phrase is an intro: the music opens up from a low-pass, the hats come in on bar 2, the kick and bass on bar 3, and the claps and open hats on bar 5. In a piece of 8 bars or more, the last two bars wind down: a crash, then no drums or bass while the low-pass closes again |
+| `soul` | 86 BPM | D minor | B♭maj9 → Am9 → Dm9 → Cadd9 | A half-time neo-soul groove: a lead melody over the chord loop, electric piano chords held on beat 1 and pushed on the second half of beat 3, an eighth-note arpeggio, a walking bass (root, a passing fifth, root, octave), soft kick and snare (`soul`), swung sixteenth-note hats, light sidechain, an 8 kHz low-pass |
 | `ambient` | 66 BPM | D minor | Dm9 → B♭maj7 → Fmaj7 → Csus2, two bars each | No drums: a long pad, sparse plucks, one sustained bass note per chord, a 3.5 s reverb |
 
 What all moods share:
 
-- **Arrangement.** A sustained pad with a plucked arpeggio an octave higher (`ambient` has sparse plucks instead). Every mood with drums has off-beat hi-hats. The first bar has no kick or bass (apart from `ambient`'s sustained bass); they come in from the second bar.
+- **Arrangement.** A sustained pad with a plucked arpeggio an octave higher (`ambient` has sparse plucks instead). Every mood with drums has off-beat hi-hats. The first bar has no kick or bass (apart from `ambient`'s sustained bass); they come in from the second bar. `soul` adds a lead melody and electric piano chords, which play from the first bar.
 - **Sidechain.** The music dips briefly on every kick, by up to about 6 dB by default and about 8 dB in `drive`, so the level rises and falls with the beat.
 - **Reverb and filtering.** A 1.8-second reverb by default, different on the left and right, and a gentle low-pass on the whole mix that softens the highest frequencies, set to 10 kHz by default (12 kHz in `drive`, 7 kHz in `night`).
 - **Tone and width.** Each mood's harmonics, its lift above about 1.2 kHz, its hi-hat level and its stereo width were tuned against spectrum measurements of the soundtracks from the author's earlier demo videos. The pad's left and right sides are detuned in opposite directions, which widens it.
@@ -181,7 +182,7 @@ Every frame of the demo page is computed from time alone, so it can be recorded 
 
 The process:
 
-1. `tools/reel.py` plans the music: the seven moods play in turn for 2–3 bars each (7 for `drive`, to include its intro and wind-down), with a 0.4-second crossfade between neighbours, about 55 seconds in all. The plan is written to `segments.json`.
+1. `tools/reel.py` plans the music: seven of the moods (all but `soul`) play in turn for 2–3 bars each (7 for `drive`, to include its intro and wind-down), with a 0.4-second crossfade between neighbours, about 55 seconds in all. The plan is written to `segments.json`.
 2. The page reads the plan, repeats one run of the task app's interactions (about 27 seconds) twice to fill it, and exports every click time.
 3. `tools/reel.py` renders each mood's section, adds the click sounds and writes per-frame spectrum data.
 4. The spectrum data is passed to the page, which draws the background: spectrum columns (low frequencies at the outer edges, high frequencies toward the centre), two glows that follow the loudness, and a ripple for every sound. These are combined into a single brightness map and converted into square dots with an 8 × 8 Bayer ordered dither.
